@@ -211,7 +211,7 @@ cargo build --locked --target thumbv7m-none-eabi
 
 The build for `thumbv7m-none-eabi` needs `rustup target add thumbv7m-none-eabi`. The tests make
 texts of 128 MiB of octets, which run to 256 MiB, one at a time. Their peak memory was 1.1 to 1.4 GB
-in five runs on macOS. The suite is read from the hub at the commit the script pins.
+in three runs on macOS. The suite is read from the hub at the commit the script pins.
 
 ## Issues and contributions
 

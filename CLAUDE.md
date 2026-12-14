@@ -53,7 +53,7 @@ CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest 
 toolchains come from the `rustup` on the runner, and no action but the checkout is used. A
 toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
 tests of `tests/limits.rs` make texts of 128 MiB of octets, which run to 256 MiB, one at a time.
-Their peak memory was 1.1 to 1.4 GB in five runs on macOS.
+Their peak memory was 1.1 to 1.4 GB in three runs on macOS.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
