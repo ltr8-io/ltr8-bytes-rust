@@ -1,13 +1,239 @@
-# ltr8-bytes-rust
+# ltr8-bytes
 
-Base encodings (RFC 4648) for Rust: read and write base64, base64url, base32 and base16.
+`ltr8-bytes` is a Rust library that reads and writes the base encodings of
+[RFC 4648](https://www.rfc-editor.org/rfc/rfc4648): base64, base64url, base32 and base16. It reads
+a text strictly, as the RFC requires, and refuses it with a reason and a place. It has no
+dependency, needs no standard library, and uses no `unsafe`.
 
 It is the Rust port of the ltr8-bytes project, one library in several languages, whose hub is
 [ltr8-io/ltr8-bytes](https://github.com/ltr8-io/ltr8-bytes). The documentation of the ltr8 libraries
 is published at https://ltr8.io.
 
-The library is not written yet, and nothing is released.
+Nothing is released yet.
+
+## Use
+
+```rust
+use ltr8_bytes::{BytesError, BytesParser, Constraint, Encoding, Reason};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The octets are a `Vec<u8>`, and a text is a `str` or any bytes.
+    let octets: Vec<u8> = Encoding::Base64.parse("Zm9vYmFy")?;
+    assert_eq!(octets, b"foobar");
+
+    // A text is written padded, base32 in upper case and base16 in lower case.
+    assert_eq!(Encoding::Base64.text(b"foob"), "Zm9vYg==");
+    assert_eq!(Encoding::Base32.text(b"foob"), "MZXW6YQ=");
+    assert_eq!(Encoding::Base16.text(b"foob"), "666f6f62");
+    assert_eq!(Encoding::Base16.parse("666F6f62")?, b"foob"); // either case is read
+
+    // A text refused says why, and where in bytes.
+    assert!(matches!(
+        Encoding::Base64.parse("Zm9v YmFy"),
+        Err(BytesError::Syntax { reason: Reason::Length, index: None, .. })
+    ));
+    assert!(matches!(
+        Encoding::Base64.parse("Zm9 YmFy"),
+        Err(BytesError::Syntax { reason: Reason::Character, index: Some(3), .. })
+    ));
+
+    // A parser with a length: a key of 16 octets, in a `static` if the program likes.
+    static KEY: BytesParser = match BytesParser::builder(Encoding::Base64Url).length(16).build() {
+        Ok(parser) => parser,
+        Err(_) => panic!("no such parser"),
+    };
+    assert!(KEY.parse("AAECAwQFBgcICQoLDA0ODw==").is_ok());
+    assert!(matches!(
+        KEY.parse("AAECAwQFBgcICQoLDA0="),
+        Err(BytesError::Constraint { constraint: Constraint::Length, count: 14, .. })
+    ));
+    assert!(!KEY.is_valid("AAECAwQFBgcICQoLDA0="));
+    Ok(())
+}
+```
+
+The octets are a `Vec<u8>` answered and a `&[u8]` taken: the language's own type, and the library
+defines none. Rust's standard library has no base encoding, so the library reads and writes each by
+itself.
+
+## The public surface
+
+| Name | What it does |
+|---|---|
+| `Encoding` | One of `Base64`, `Base64Url`, `Base32` and `Base16`; `Encoding::ALL`, a slice, has them in the RFC's order |
+| `Encoding::parse(text)` | Reads a text to its octets, or refuses it with a `BytesError` |
+| `Encoding::is_valid(text)` | Whether `parse` reads it, and makes no octets |
+| `Encoding::text(octets)` | The text of octets, padded |
+| `BytesParser::new(encoding)` | The parser with no option set, which `Encoding::parse` reads with |
+| `BytesParser::builder(encoding)` | Begins a parser with options: `length(n)`, `min_length(n)`, `max_length(n)`, then `build()` |
+| `BytesParser::parse(text)`, `is_valid(text)` | The same two reads, under the options |
+| `BytesParser::violation(octets)` | The `Constraint` that a number of octets breaks, or `None` |
+| `BytesError` | `Syntax { reason, index }` or `Constraint { constraint, count }` |
+| `Reason` | `Length`, `Character`, `Padding`, `Trailing` |
+| `Constraint` | `MinLength`, `MaxLength`, `Length` |
+| `BuildError` | Options that make no parser, with a message that says why |
+
+A text is anything that gives its bytes, borrowed: a `str`, a `String`, a slice of either, or bytes
+that may be no UTF-8. A range of a larger text is read from a slice of it, and nothing is copied.
+An index counts bytes from the start of what is given, and stands before a character. Where the
+text is UTF-8, the same text gives the same answer as `str` and as bytes. `BytesParser` is `Copy`
+and `const`, and the enums are `#[non_exhaustive]`, so a `match` has an arm for the rest.
+
+## What is read
+
+A text holds the encoding's alphabet and its padding and nothing else. A space, a line break, a
+character beyond ASCII and a character of another alphabet are each refused, as section 3.3 of the
+RFC requires.
+
+| Encoding | Alphabet | Quantum | Padding |
+|---|---|---|---|
+| `Base64` | `A`-`Z` `a`-`z` `0`-`9` `+` `/` | 4 | the last quantum is 4 characters, 3 and `=`, or 2 and `==` |
+| `Base64Url` | `A`-`Z` `a`-`z` `0`-`9` `-` `_` | 4 | as `Base64` |
+| `Base32` | `A`-`Z` `2`-`7`, upper case only | 8 | the run of `=` that ends the text is 0, 1, 3, 4 or 6 long |
+| `Base16` | `0`-`9` `A`-`F` `a`-`f`, either case | 2 | none |
+
+Bits beyond the last octet in the final character need not be zero, so `TR==` reads as the octet
+that `TQ==` names. Section 3.5 of the RFC lets a decoder refuse them, and this library does not.
+Writing pads always. Section 8 of the RFC writes base16 in upper case, and the library writes it in
+lower case.
+
+## What it refuses
+
+A text is judged in this order, and refused for the first thing wrong:
+
+1. **The options**, from the size of the text and before any character is read (below).
+2. **The length**, in characters, which has to be a whole number of quanta. A character is a byte
+   but for those from 0x80 to 0xBF, which continue one, so that a text that is no UTF-8 is counted
+   as one that is.
+3. In base32, **the run of `=` that ends the text**.
+4. **Each character, from the left.**
+
+| `Reason` | What is wrong | `index` |
+|---|---|---|
+| `Length` | the length is not a whole number of quanta | `None` |
+| `Character` | a character outside the alphabet where one belongs, a `=` among them where no padding can be | that character |
+| `Padding` | in base64 and base64url, a `=` that begins a quantum, follows its first character, or follows its second without a second `=`; in base32, a run of `=` of a length with no quantum, at its first | the `=` |
+| `Trailing` | a character after the padding, in base64 and base64url | that character |
+
+Base32 gives no `Trailing`, and base16 only `Length` and `Character`. The reason and the index name
+the same place in every port of the project, and here the index counts bytes, where another port's
+may count another unit. The message is this port's own and holds nothing of the text,
+so a `BytesError` is safe to log.
+
+## The limits
+
+A read refuses a text of more octets than its `max_length`, which is 16 MiB where it is not set, and
+a parser can raise that to 128 MiB at most. The limits are the library's and no standard's, since
+RFC 4648 bounds no text. They count the octets decoded, and not the characters. A text of more
+than 128 MiB of octets is for a decoder of one's own. Writing is not limited.
+
+| Option | Admits | Where it is not set | Upper bound |
+|---|---|---|---|
+| `max_length` | at most this many octets | 16 MiB (16,777,216), or any number where `length` is set | 128 MiB (134,217,728) |
+| `min_length` | at least this many | any number | 128 MiB |
+| `length` | exactly this many | any number | 128 MiB |
+
+```rust
+use ltr8_bytes::{BytesParser, Constraint, Encoding};
+
+fn main() -> Result<(), ltr8_bytes::BuildError> {
+    let parser = BytesParser::builder(Encoding::Base64).max_length(64 * 1024 * 1024).build()?;
+    assert!(parser.is_valid("TWFu"));
+    // A parser of at most 2 octets refuses a text of 3, from its size, and not as malformed.
+    let small = BytesParser::builder(Encoding::Base64).max_length(2).build()?;
+    assert!(matches!(
+        small.parse("TWFu"),
+        Err(ltr8_bytes::BytesError::Constraint { constraint: Constraint::MaxLength, count: 3, .. })
+    ));
+    Ok(())
+}
+```
+
+The number of octets is counted from the size of the text: its bytes, less the `=` that end it, up
+to two in base64 and base64url, six in base32 and none in base16, that many characters of 6, 6, 5
+and 4 bits to the whole octet. For a text of the encoding that is the number of octets read. For
+any other it decides alone whether the options or the form refuse it. So a text past a limit is
+refused without being read, whatever its size, and a `BytesError::Constraint` names the option
+broken, the first of `MinLength`, `MaxLength` and `Length`, and the number counted. A malformed
+text is a `BytesError::Syntax`, and the two are told apart by the variant.
+
+Options that admit nothing make no parser, and `build` says why in a `BuildError`: an option above
+128 MiB, a `min_length` above the `max_length` set or by default, and a `length` outside them. A
+`max_length` of 0 admits the empty text alone. A `length` needs no `max_length` beside it, so a
+`length` of 20 MiB makes a parser, and a `min_length` of 20 MiB makes one only with a `max_length`
+of as much. A setter called twice keeps the second. An option is a `usize`, so a number below 0
+cannot be given.
+
+Two parsers are equal when they were made of the same encoding and options. One given a
+`max_length` of 16 MiB admits what one with none admits, and is not equal to it.
+
+## How much it costs
+
+Measured with `examples/measure.rs`, a release build on one arm64 laptop that other work was
+sharing, the best of five runs, at the greatest size the options admit: 128 MiB of octets, in a
+text of 171 to 256 MiB. The times of one run move by a tenth or more with the load.
+
+| | base64 | base32 | base16 |
+|---|---:|---:|---:|
+| `parse`, time a byte of the text | 0.81 ns | 0.68 ns | 0.57 ns |
+| `is_valid`, time a byte of the text | 0.60 ns | 0.53 ns | 0.56 ns |
+| `text`, time a byte of the text | 0.48 ns | 0.55 ns | 0.31 ns |
+| `parse`, memory beyond the text | 128 MiB | 128 MiB | 128 MiB |
+| `is_valid`, memory beyond the text | none | none | none |
+
+A text past a limit costs a comparison on its length and its last six bytes, 3 to 4 ns whatever its
+size, timed over two million calls on a text of zero bytes that is never touched, with the answer
+shown after the clock stops. A test holds the answer for 1 GiB of them, and a test holds no clock,
+so the cost is measured and not tested. A text within a limit that is malformed costs the count of
+its length first, about 0.14 ns a byte, and then what is read before the fault: one at the first
+character is refused after the count, and one at the last character reads the whole text. `parse`
+reserves the octets that the size says once the length is right, so the `Vec` it answers has exactly
+that capacity.
+
+## Requirements
+
+- Rust 1.85 or later, edition 2024.
+- The library needs `alloc` and not the standard library, and builds for `thumbv7m-none-eabi`. It
+  has no dependency.
+
+## Building
+
+```sh
+./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo build --locked --target thumbv7m-none-eabi
+./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
+./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
+```
+
+The build for `thumbv7m-none-eabi` needs `rustup target add thumbv7m-none-eabi`. The tests make
+texts of 128 MiB of octets, which run to 256 MiB, one at a time. Their peak memory was 1.1 to 1.4 GB
+in three runs on macOS. The suite is read from the hub at the commit the script pins.
+
+## Issues and contributions
+
+Every port of the project answers the same questions, and the same version number means the same
+answers in each, but for the
+[differences the hub lists](https://github.com/ltr8-io/ltr8-bytes/blob/main/docs/differences.md).
+
+A problem with this library, or with the project, is reported at the hub's
+[issues](https://github.com/ltr8-io/ltr8-bytes/issues), whichever port it concerns. Pull requests
+are not accepted here: the ports must answer alike, so a change is made by the project across
+every port at once, from an issue at the hub, which a pull request to one port cannot do. The
+hub's [CONTRIBUTING.md](https://github.com/ltr8-io/ltr8-bytes/blob/main/CONTRIBUTING.md) gives the
+policy in full.
+
+## Origin
+
+`ltr8-bytes` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose values
+include octets. It knows nothing of TSON and is useful without it. This port was written from the
+hub's documents and its conformance suite, and from RFC 4648.
 
 ## Licence
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
+
+Apache License 2.0; see [LICENSE](LICENSE).

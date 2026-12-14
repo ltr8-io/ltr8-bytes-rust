@@ -1,0 +1,207 @@
+//! What the suite cannot hold: octets that are no UTF-8, a range of a larger text, and the
+//! writer's answer for every length of octets.
+
+use ltr8_bytes::{BytesError, Encoding, Reason};
+
+fn refusal(encoding: Encoding, text: &[u8]) -> (Reason, Option<usize>) {
+    match encoding.parse(text) {
+        Err(BytesError::Syntax { reason, index, .. }) => (reason, index),
+        other => panic!("{text:?}: {other:?}"),
+    }
+}
+
+/// An octet of 0x80 to 0xBF continues a character and counts none, and any other counts one, so
+/// that a text that is no UTF-8 is judged by the same count as one that is.
+#[test]
+fn octets_that_are_no_utf8_are_counted_as_the_contract_says() {
+    use Reason::{Character, Length};
+    // Four continuation octets are no character: the length is whole, and each is outside.
+    assert_eq!(refusal(Encoding::Base64, &[0x80; 4]), (Character, Some(0)));
+    assert_eq!(refusal(Encoding::Base16, &[0xBF; 6]), (Character, Some(0)));
+    // Four octets of 0xC0 and above are four characters, a whole quantum.
+    assert_eq!(refusal(Encoding::Base64, &[0xFF; 4]), (Character, Some(0)));
+    assert_eq!(refusal(Encoding::Base64Url, &[0xC0; 3]), (Length, None));
+    // A lone continuation after four characters is none, so the length is still whole.
+    assert_eq!(refusal(Encoding::Base64, b"TWFu\x80"), (Character, Some(4)));
+    assert_eq!(refusal(Encoding::Base64, b"TW\x80Fu"), (Character, Some(2)));
+    assert_eq!(
+        refusal(Encoding::Base64, b"TWF\xFF\x80"),
+        (Character, Some(3))
+    );
+    // One that begins a character and is cut: the next octet is the character's first or its own.
+    assert_eq!(refusal(Encoding::Base64, b"TWF\xC3"), (Character, Some(3)));
+    assert_eq!(
+        refusal(Encoding::Base32, b"MZXW6YT\xC3"),
+        (Character, Some(7))
+    );
+    assert_eq!(refusal(Encoding::Base32, b"MZXW6YT\x80"), (Length, None));
+    assert_eq!(
+        refusal(Encoding::Base16, b"4d\xFF\xFE"),
+        (Character, Some(2))
+    );
+    assert_eq!(refusal(Encoding::Base16, b"4\xFF"), (Character, Some(1)));
+    assert_eq!(refusal(Encoding::Base16, b"4\xFF1"), (Length, None));
+    // The same bytes are the same text as a `str` where they are UTF-8.
+    for (octets, text) in [
+        (&b"\xC3\xA9AAA"[..], "\u{e9}AAA"),
+        (b"AAA\xE2\x82\xAC\xE2\x82\xAC", "AAA\u{20ac}\u{20ac}"),
+    ] {
+        assert_eq!(Encoding::Base64.parse(octets), Encoding::Base64.parse(text));
+    }
+    assert_eq!(
+        refusal(Encoding::Base64, b"\xC3\xA9AAA"),
+        (Character, Some(0))
+    );
+    assert_eq!(
+        refusal(Encoding::Base64, b"AAA\xE2\x82\xAC\xE2\x82\xAC"),
+        (Length, None)
+    );
+}
+
+/// Of the 256 octets, those that a quantum accepts in its first place are the alphabet's, no more
+/// and no fewer.
+#[test]
+fn each_octet_in_each_place_is_in_its_alphabet_or_refused_there() {
+    for &encoding in Encoding::ALL {
+        let alphabet: Vec<u8> = (0..=255u8)
+            .filter(|&byte| encoding.is_valid(&padded(encoding, byte)))
+            .collect();
+        let expected: &[u8] = match encoding {
+            Encoding::Base64 => b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+            Encoding::Base64Url => {
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            }
+            Encoding::Base32 => b"234567ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            _ => b"0123456789ABCDEFabcdef",
+        };
+        let mut sorted = expected.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(alphabet, sorted, "{encoding:?}");
+    }
+}
+
+/// A whole quantum that holds the octet in its first place and `A` or `0` after it.
+fn padded(encoding: Encoding, byte: u8) -> Vec<u8> {
+    let (fill, size) = match encoding {
+        Encoding::Base64 | Encoding::Base64Url => (b'A', 4),
+        Encoding::Base32 => (b'A', 8),
+        _ => (b'0', 2),
+    };
+    let mut text = vec![fill; size];
+    text[0] = byte;
+    text
+}
+
+/// A text inside a larger one is read from a slice of it, and what stands before and after changes
+/// no answer. An index counts from the start of the slice.
+#[test]
+fn a_range_of_a_larger_text_is_read_as_if_it_were_alone() {
+    for &encoding in Encoding::ALL {
+        for text in [
+            "",
+            "TWFu",
+            "TQ==",
+            "TQ=A",
+            "MZXW6YQ=",
+            "4d6",
+            "4d$1",
+            "TW\u{e9}u",
+            "======",
+        ] {
+            let alone = encoding.parse(text);
+            for (before, after) in [
+                ("", ""),
+                ("TWFu", "TWFu"),
+                ("=", "="),
+                ("\u{e9}", "\u{e9}"),
+                ("$", "$"),
+            ] {
+                let larger = format!("{before}{text}{after}");
+                let range = &larger.as_bytes()[before.len()..before.len() + text.len()];
+                assert_eq!(
+                    encoding.parse(range),
+                    alone,
+                    "{encoding:?} {before}{text}{after}"
+                );
+                assert_eq!(encoding.is_valid(range), alone.is_ok());
+            }
+        }
+    }
+}
+
+/// Bits past the last octet need not be zero, so that two texts read to one value, and the writer
+/// writes the one with zeros.
+#[test]
+fn bits_past_the_last_octet_are_not_judged() {
+    assert_eq!(Encoding::Base64.parse("TR=="), Ok(vec![0x4D]));
+    assert_eq!(Encoding::Base64.text(&[0x4D]), "TQ==");
+    assert_eq!(Encoding::Base64.parse("TWF="), Ok(vec![0x4D, 0x61]));
+    assert_eq!(Encoding::Base32.parse("MZ======"), Ok(vec![0x66]));
+    assert_eq!(Encoding::Base32.parse("M7======"), Ok(vec![0x67]));
+    assert_eq!(Encoding::Base32.text(&[0x67]), "M4======");
+}
+
+/// RFC 4648 section 10's vectors, in each direction, and the base16 of upper and lower case.
+#[test]
+fn the_texts_of_the_rfc_are_written_and_read() {
+    let vectors: [(&str, &str, &str, &str); 7] = [
+        ("", "", "", ""),
+        ("f", "Zg==", "MY======", "66"),
+        ("fo", "Zm8=", "MZXQ====", "666f"),
+        ("foo", "Zm9v", "MZXW6===", "666f6f"),
+        ("foob", "Zm9vYg==", "MZXW6YQ=", "666f6f62"),
+        ("fooba", "Zm9vYmE=", "MZXW6YTB", "666f6f6261"),
+        ("foobar", "Zm9vYmFy", "MZXW6YTBOI======", "666f6f626172"),
+    ];
+    for (octets, base64, base32, base16) in vectors {
+        let octets = octets.as_bytes();
+        assert_eq!(Encoding::Base64.text(octets), base64);
+        assert_eq!(Encoding::Base64Url.text(octets), base64);
+        assert_eq!(Encoding::Base32.text(octets), base32);
+        assert_eq!(Encoding::Base16.text(octets), base16);
+        assert_eq!(
+            Encoding::Base16.parse(&base16.to_uppercase()).as_deref(),
+            Ok(octets)
+        );
+        for (encoding, text) in [
+            (Encoding::Base64, base64),
+            (Encoding::Base32, base32),
+            (Encoding::Base16, base16),
+        ] {
+            assert_eq!(encoding.parse(text).as_deref(), Ok(octets));
+        }
+    }
+}
+
+/// The two alphabets that differ: base64 writes `+` and `/` where base64url writes `-` and `_`,
+/// and each refuses the other's.
+#[test]
+fn base64_and_base64url_differ_in_two_characters() {
+    let octets = [0xFB, 0xFF, 0xBF];
+    assert_eq!(Encoding::Base64.text(&octets), "+/+/");
+    assert_eq!(Encoding::Base64Url.text(&octets), "-_-_");
+    assert_eq!(
+        Encoding::Base64.parse("-_-_").unwrap_err().to_string(),
+        "no character of the alphabet at byte 0"
+    );
+    assert_eq!(
+        Encoding::Base64Url.parse("+/+/").unwrap_err().to_string(),
+        "no character of the alphabet at byte 0"
+    );
+}
+
+/// A read answers with a new `Vec`, which the caller owns, of exactly the octets.
+#[test]
+fn the_octets_are_exactly_those_read() {
+    let octets: Vec<u8> = (0..=249).collect();
+    for &encoding in Encoding::ALL {
+        let text = encoding.text(&octets);
+        let read = encoding.parse(&text).unwrap();
+        assert_eq!(read, octets);
+        assert_eq!(
+            read.capacity(),
+            octets.len(),
+            "{encoding:?}: a read reserves what it needs"
+        );
+    }
+}

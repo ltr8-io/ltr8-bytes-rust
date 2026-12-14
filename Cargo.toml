@@ -1,0 +1,27 @@
+[package]
+name = "ltr8-bytes"
+# No version is agreed, and nothing is published. The owner sets both.
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.85"
+description = "Base encodings (RFC 4648) for Rust: read and write base64, base64url, base32 and base16"
+license = "Apache-2.0"
+repository = "https://github.com/ltr8-io/ltr8-bytes-rust"
+readme = "README.md"
+keywords = ["base64", "base32", "base16", "rfc4648", "encoding"]
+categories = ["encoding", "parser-implementations", "no-std"]
+include = ["/src/", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
+
+[dev-dependencies]
+# Reads the hub's conformance suite.
+serde_json = "1.0.30"
+
+[lints.rust]
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+unsafe_code = "forbid"
+
+# The tests make texts of 128 MiB and read them, which a build with no optimization does slowly.
+[profile.test]
+opt-level = 3
