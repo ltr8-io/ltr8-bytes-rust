@@ -52,8 +52,8 @@ cargo build --locked --target thumbv7m-none-eabi    # a target with no standard 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
 toolchains come from the `rustup` on the runner, and no action but the checkout is used. A
 toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
-tests of `tests/limits.rs` make texts of 128 MiB, one at a time, and need about 1.7 GB of memory
-at their peak, measured on macOS.
+tests of `tests/limits.rs` make texts of 128 MiB of octets, which run to 256 MiB, one at a time.
+Their peak memory was 1.1 to 1.4 GB in five runs on macOS.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
@@ -115,9 +115,9 @@ permanent. The steps are not written yet.
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, and the 549
-  of `octets` run too, since a read takes bytes that are no UTF-8, which the
-  port declares it lacks: no `&str` of Rust's holds one (`tests/hub`). The counts are asserted by
+- **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, which the
+  port declares it lacks: no `&str` of Rust's holds one. The 549 of `octets` run too, since a read
+  takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by
   family, by format and in all, and so is the README's table of capabilities, so a change of the
   pin changes them. The 12 cases that state an option below 0 run as refusals of the options, since
   a `usize` cannot hold one, and their number is asserted (`the_port_answers_every_case`). A case
