@@ -1,0 +1,179 @@
+# ltr8-bytes — RFC 4648 base encodings
+
+A Rust library that reads and writes base64, base64url, base32 and base16, strictly.
+
+`src/read.rs` reads a text, `src/write.rs` writes octets, and `src/encoding.rs` holds `Encoding`.
+`src/parser.rs` holds the parser, its options and the judging of a size, `src/error.rs` the
+refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
+
+`README.md` is the account a consumer reads.
+
+This repository is the Rust port of the ltr8-bytes project, one library in several languages,
+managed from its hub, `../ltr8-bytes` ([ltr8-io/ltr8-bytes](https://github.com/ltr8-io/ltr8-bytes)).
+The hub holds what every port shares:
+
+- the issues, for every port: this repository takes none and keeps no list of outstanding work;
+- `conformance/` — the suite that says the ports agree;
+- `docs/surface.md` — each question's name in each language;
+- `docs/differences.md` — the differences that are deliberate;
+- `docs/releasing.md` — the rules every release keeps.
+
+Five rules are the project's:
+
+- **No port is the reference.** RFC 4648 is. Where two ports differ is settled by reading the RFC,
+  and never by what another port answers. What the hub does not answer is asked there.
+- **The value's type is the language's, where it has one.** The octets are a `Vec<u8>` answered and
+  a `&[u8]` taken, and the text is anything that gives its bytes. Rust's standard library has no
+  base encoding, so the library reads and writes each itself, and never calls another's.
+- **A read refuses with a typed error** that carries a stable reason and an index, or the option
+  broken. They are the contract between ports; the message is this port's own. No read panics.
+- **A change starts from an issue at the hub**, which a commit and a pull request name as
+  `Refs ltr8-io/ltr8-bytes#N` and never close: an issue that names ports is closed at the hub, when
+  its fix is released in every port it names. No issue is opened here, and no pull request is
+  taken from outside the project (`CONTRIBUTING.md`): a change is made in every port at once.
+- **The version is the project's**, the same in every port. `Cargo.toml` holds `0.0.0` and
+  `publish = false` until the owner agrees one.
+
+## Build
+
+**This list is the CI job, in order** (`.github/workflows/ci.yml`).
+
+```bash
+./scripts/fetch-references.sh    # the hub's suite, at its pinned commit
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo build --locked --target thumbv7m-none-eabi    # a target with no standard library
+./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
+./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
+```
+
+CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
+toolchains come from the `rustup` on the runner, and no action but the checkout is used. A
+toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
+tests of `tests/limits.rs` make texts of 128 MiB, one at a time.
+
+The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
+any other. **A suite that is not fetched fails the tests**, and is never skipped.
+`LTR8_HUB_BYTES` names another checkout of the hub, so that the port is tested on a change to the
+suite before the pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it, by
+`conformance/tools/ltr8cases.py plant`, and fails unless the reader fails and names each one.
+
+**Time and memory are measured, and no test holds a clock.** `cargo build --release --example
+measure`, then `measure <encoding> <what> <octets>` under `/usr/bin/time -l` (macOS) or `-v`
+(Linux). The README's figures are from it. Run it again before the README's figures are changed.
+
+`Cargo.lock` is committed, so that a dependency's new version breaks no build here. A change moves
+it. Those who use the library resolve their own.
+
+## A change
+
+All work goes through a pull request: a branch off `main`, a pull request against `main`, and
+nothing committed to `main` directly. A commit to a branch waits for nothing. A pull request of code
+is reviewed by someone who did not write it. Whoever writes a change does not merge it.
+
+Before a pull request, run these and report the results:
+
+1. **The CI job, every step and in its order** (Build), on both versions of Rust. Count the tests
+   that ran, and the suite's cases.
+2. **A fix's test fails without the fix.** Undo the change in the working tree, run the new test,
+   watch it fail, restore.
+3. **Comments in every edited file say why, never what** (Conventions).
+4. **`README.md` and `CHANGELOG.md` say what the library now does**, where a caller can see the
+   change.
+5. **Each invariant below still names the test that holds it**, and each is broken once to see
+   that test fail.
+6. **A change to the surface** is a change to the hub's `docs/surface.md` too.
+
+A commit ends with `Refs ltr8-io/ltr8-bytes#N`, where the hub has an issue, then the co-author line.
+CI is matched to the head commit: `gh run list --commit "$(git rev-parse HEAD)"`.
+
+## Releasing
+
+A release waits for the owner's word, and publishing is the owner's own act. A published version is
+permanent. The steps are not written yet.
+
+## Conventions
+
+- No runtime dependency, and `serde_json` the only dev-dependency, at the oldest version that works,
+  1.0.30. `#![no_std]` with `alloc`, and no unsafe code, which `Cargo.toml` forbids.
+- **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
+  "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
+  comment says what.
+- A behaviour is pinned by a test that asserts results exactly: the whole answer, not that it
+  contains or is shorter than.
+- No literal control, BOM, NEL, LS or PS character in source or tests: an escape.
+- Prose wraps at 100 columns, tables and URLs apart, in `CLAUDE.md`, `NOTICE` and the workflow too.
+  `rustfmt` wraps no comment, so the length of one is checked by hand.
+- Every public type has `Debug`, which `Cargo.toml`'s lint holds.
+- An operator of a shift beside `|` or `&` is parenthesized, which Rust 1.85's `clippy` asks.
+
+## Invariants
+
+Each is easy to break silently; the test that holds it is named.
+
+- **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, which the
+  port declares it lacks: no `&str` of Rust's holds one (`tests/hub`). The counts are asserted by
+  family, by format and in all, and so is the README's table of capabilities, so a change of the
+  pin changes them. The 12 cases that state an option below 0 run as refusals of the options, since
+  a `usize` cannot hold one, and their number is asserted (`the_port_answers_every_case`). A case
+  of an option that the reader does not know fails (`a_case_of_an_option_not_known_fails`), a
+  wrong answer in a case is found (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated
+  index past the end of its text is a fault of the suite and not a clamp
+  (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
+  (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
+  (`a_suite_of_another_version_is_refused_by_name`).
+- **The options are judged first, from the size of the text, and no character is read**: a text
+  past a limit is refused for its size whatever it holds
+  (`the_options_are_judged_before_the_form_from_the_size`,
+  `a_text_of_any_size_is_refused_for_its_size_alone`, and the suite's `options` and
+  `choice-length-limit`).
+- **The cost of a refusal for size does not grow with the text**: it reads the last six bytes at
+  most. No test holds it, since none may hold a clock. `examples/measure.rs` with `size-zero` shows
+  it, and its figures are in the README.
+- **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read at its
+  size and one more, through every read (`tests/limits.rs`, all four tests).
+- **Options that admit nothing make no parser**, with the message that says which, and options that
+  admit something do (`options_that_admit_nothing_make_no_parser`,
+  `options_that_admit_something_make_a_parser`).
+- **The constraint named is the first broken of `min_length`, `max_length` and `length`**, and
+  `max_length` has no default where `length` is set (`the_first_option_that_is_broken_is_named`).
+- **The length is counted in characters, a byte from 0x80 to 0xBF counting none**, whether the text
+  is UTF-8 or not (`octets_that_are_no_utf8_are_counted_as_the_contract_says`, and the suite's
+  `beyond-ascii`).
+- **The order of judging is the length, then in base32 the run of `=`, then the characters from the
+  left** (the suite's `first-fault` and `padding`, and
+  `random_texts_are_read_as_a_second_reading_reads_them`).
+- **An index counts bytes from the start of what is given**, and stands before a character (the
+  suite, which converts each stated index to bytes, and `tests/second_reading.rs`). A range of a
+  larger text is read as if it were alone, which the type of a slice guarantees and
+  `a_range_of_a_larger_text_is_read_as_if_it_were_alone` asks of every encoding.
+- **Bits beyond the last octet are not judged**, and the writer writes them as zeros
+  (`bits_past_the_last_octet_are_not_judged`, and the suite's `choice-trailing-bits`).
+- **A text is written padded, base32 in upper case and base16 in lower case**, and read back
+  (`the_texts_of_the_rfc_are_written_and_read`,
+  `random_octets_are_written_as_a_second_writer_writes_them_and_read_back`).
+- **Every read agrees with a second reading** of random and of every short text, written from the
+  characters and a string of bits, and with a second formula for the size
+  (`tests/second_reading.rs`, all four tests).
+- **The octets answered are exactly those read, in a `Vec` of exactly that capacity**
+  (`the_octets_are_exactly_those_read`). That `is_valid` makes no octets is held by its code
+  alone, `read(.., &mut ())`, and by the measurement: its memory is the text's.
+- **A refusal says what it says, and holds nothing of the text**: each message and each `Debug` is
+  compared whole (`a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text`,
+  `a_refusal_of_an_option_names_the_option_and_the_number`,
+  `a_build_refusal_says_why_and_a_parser_shows_its_options`).
+- **Two parsers are equal when made of the same encoding and options**
+  (`two_parsers_are_equal_when_made_of_the_same_options`), and `BytesParser::new` and the builder
+  are `const`, so that a parser with options is a `static`
+  (`a_parser_and_a_builder_can_be_constants`).
+- **`Encoding`, `Reason`, `Constraint` and `BytesError` are `#[non_exhaustive]`**, and so are the
+  two variants of `BytesError`, which a `compile_fail` doctest on the type holds: a program cannot
+  make one. `BuildError`'s field is private, held by a `compile_fail` doctest
+  (`the_errors_and_their_enums_may_gain_a_member`).
+- **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
+  (`the_types_are_send_sync_unwind_safe_and_debug`), and a refusal has no `source`
+  (`a_refusal_is_one_error_with_no_source`).
+- **The library has no dependency** (`the_library_has_no_dependency`), and needs no standard
+  library: CI builds for `thumbv7m-none-eabi`.

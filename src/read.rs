@@ -1,0 +1,245 @@
+//! Reads a text to octets, or says whether it is of the encoding. The text is bytes, and an index
+//! counts them.
+//!
+//! The text is judged as the hub's README says: its length in characters first, which are the
+//! bytes but for those of 0x80 to 0xBF; then, in base32, the run of `=` that ends it; then from
+//! the left. No byte beyond ASCII is in an alphabet, so the first one is a fault, and every byte
+//! before it stands at its character's place.
+
+use alloc::vec::Vec;
+
+use crate::Encoding;
+use crate::error::Reason;
+
+/// A refusal of the syntax: the reason and the index, which a refusal of length has none of.
+pub(crate) type Fault = (Reason, Option<usize>);
+
+/// Where the octets go, or nowhere, for a read that makes none.
+pub(crate) trait Out {
+    /// Room for this many octets more, asked once the text's length is known to be right.
+    fn reserve(&mut self, octets: usize);
+    fn put(&mut self, octets: &[u8]);
+}
+
+impl Out for Vec<u8> {
+    fn reserve(&mut self, octets: usize) {
+        Vec::reserve_exact(self, octets);
+    }
+
+    fn put(&mut self, octets: &[u8]) {
+        self.extend_from_slice(octets);
+    }
+}
+
+impl Out for () {
+    fn reserve(&mut self, _: usize) {}
+
+    fn put(&mut self, _: &[u8]) {}
+}
+
+/// What a byte is in no alphabet. A value of an alphabet is below 64.
+const NONE: u8 = 0xFF;
+
+const fn table(alphabet: &[u8], more: &[(u8, u8)]) -> [u8; 256] {
+    let mut table = [NONE; 256];
+    let mut at = 0;
+    while at < alphabet.len() {
+        table[alphabet[at] as usize] = at as u8;
+        at += 1;
+    }
+    let mut at = 0;
+    while at < more.len() {
+        table[more[at].0 as usize] = more[at].1;
+        at += 1;
+    }
+    table
+}
+
+static BASE64: [u8; 256] = table(
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+    &[],
+);
+static BASE64URL: [u8; 256] = table(
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+    &[],
+);
+static BASE32: [u8; 256] = table(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", &[]);
+static BASE16: [u8; 256] = table(
+    b"0123456789ABCDEF",
+    &[
+        (b'a', 10),
+        (b'b', 11),
+        (b'c', 12),
+        (b'd', 13),
+        (b'e', 14),
+        (b'f', 15),
+    ],
+);
+
+/// The number of characters of a text: a byte of 0x80 to 0xBF continues one, and any other begins
+/// one. It is the number of code points where the text is UTF-8, and the contract's number where
+/// it is not.
+fn characters(text: &[u8]) -> usize {
+    text.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
+}
+
+/// Reads `text`, whose size the options have judged, and puts its octets in `out`. `count` is the
+/// number of octets that its size says it holds.
+pub(crate) fn read<O: Out>(
+    encoding: Encoding,
+    text: &[u8],
+    count: usize,
+    out: &mut O,
+) -> Result<(), Fault> {
+    let quantum = match encoding {
+        Encoding::Base64 | Encoding::Base64Url => 4,
+        Encoding::Base32 => 8,
+        Encoding::Base16 => 2,
+    };
+    if characters(text) % quantum != 0 {
+        return Err((Reason::Length, None));
+    }
+    match encoding {
+        Encoding::Base64 => base64(text, &BASE64, count, out),
+        Encoding::Base64Url => base64(text, &BASE64URL, count, out),
+        Encoding::Base32 => base32(text, count, out),
+        Encoding::Base16 => base16(text, count, out),
+    }
+}
+
+/// What a quantum of base64 holds, from the left: how many `=` end it, or its first fault. `at` is
+/// where the quantum starts. A quantum cut short is one of a text with a character beyond ASCII,
+/// which is a fault before its end.
+fn quantum64(quantum: &[u8], at: usize, table: &[u8; 256]) -> Result<usize, Fault> {
+    let mut place = 0;
+    while place < 4 {
+        let Some(&byte) = quantum.get(place) else {
+            return Err((Reason::Length, None));
+        };
+        let here = at + place;
+        if table[byte as usize] != NONE {
+            place += 1;
+            continue;
+        }
+        if byte != b'=' {
+            return Err((Reason::Character, Some(here)));
+        }
+        return match place {
+            0 | 1 => Err((Reason::Padding, Some(here))),
+            2 if quantum.get(3) == Some(&b'=') => Ok(2),
+            2 => Err((Reason::Padding, Some(here))),
+            _ => Ok(1),
+        };
+    }
+    Ok(0)
+}
+
+fn base64<O: Out>(text: &[u8], table: &[u8; 256], count: usize, out: &mut O) -> Result<(), Fault> {
+    out.reserve(count);
+    // The last quantum may end in padding, and any other may not, so it is kept for the end.
+    let split = if text.len() % 4 == 0 && !text.is_empty() {
+        text.len() - 4
+    } else {
+        text.len() / 4 * 4
+    };
+    let (body, last) = text.split_at(split);
+    for (number, quantum) in body.chunks_exact(4).enumerate() {
+        let [a, b, c, d] = [0, 1, 2, 3].map(|at| table[quantum[at] as usize]);
+        if (a | b | c | d) < 64 {
+            let bits =
+                (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
+            out.put(&bits.to_be_bytes()[1..]);
+            continue;
+        }
+        let at = number * 4;
+        // A padded quantum with a text after it: the padding is a fault, and where it is.
+        quantum64(quantum, at, table)?;
+        return Err((Reason::Trailing, Some(at + 4)));
+    }
+    if last.is_empty() {
+        return Ok(());
+    }
+    let pads = quantum64(last, split, table)?;
+    // The padding is not a character, and holds no bits.
+    let [a, b, c, d] = [0, 1, 2, 3].map(|at| u32::from(table[last[at] as usize] & 63));
+    let (c, d) = match pads {
+        0 => (c, d),
+        1 => (c, 0),
+        _ => (0, 0),
+    };
+    let bits = (a << 18) | (b << 12) | (c << 6) | d;
+    out.put(&bits.to_be_bytes()[1..4 - pads]);
+    Ok(())
+}
+
+/// The sum of the values of five bits each, of a quantum of base32 or of part of one, as far as
+/// they are all of the alphabet; or the place of the first byte that is not.
+fn five_bits(chars: &[u8], at: usize) -> Result<u64, Fault> {
+    let mut bits = 0u64;
+    for (place, &byte) in chars.iter().enumerate() {
+        let value = BASE32[byte as usize];
+        if value == NONE {
+            return Err((Reason::Character, Some(at + place)));
+        }
+        bits = (bits << 5) | u64::from(value);
+    }
+    Ok(bits)
+}
+
+fn base32<O: Out>(text: &[u8], count: usize, out: &mut O) -> Result<(), Fault> {
+    // A run of `=` that no quantum ends in is a fault at its first, before any other.
+    let run = text.iter().rev().take_while(|&&byte| byte == b'=').count();
+    let data = text.len() - run;
+    // The characters of the last quantum that the padding leaves.
+    let last = match run {
+        0 => 0,
+        1 => 7,
+        3 => 5,
+        4 => 4,
+        6 => 2,
+        _ => return Err((Reason::Padding, Some(data))),
+    };
+    out.reserve(count);
+    let (body, rest) = text[..data].split_at(data / 8 * 8);
+    for (number, quantum) in body.chunks_exact(8).enumerate() {
+        let values = [0, 1, 2, 3, 4, 5, 6, 7].map(|at| BASE32[quantum[at] as usize]);
+        if values.iter().fold(0, |all, &value| all | value) < 32 {
+            let bits = values
+                .iter()
+                .fold(0u64, |bits, &value| (bits << 5) | u64::from(value));
+            out.put(&bits.to_be_bytes()[3..]);
+        } else {
+            five_bits(quantum, number * 8)?;
+        }
+    }
+    let bits = five_bits(rest, body.len())?;
+    if rest.len() != last {
+        // Unreachable for a text of whole characters: a byte beyond ASCII was a fault above.
+        return Err((Reason::Length, None));
+    }
+    // The characters give `rest.len() * 5` bits, and the whole octets are the first of them.
+    let octets = rest.len() * 5 / 8;
+    let bits = bits >> (rest.len() * 5 - octets * 8);
+    out.put(&bits.to_be_bytes()[8 - octets..]);
+    Ok(())
+}
+
+fn base16<O: Out>(text: &[u8], count: usize, out: &mut O) -> Result<(), Fault> {
+    out.reserve(count);
+    for (number, pair) in text.chunks(2).enumerate() {
+        let [high, low] = [0, 1].map(|at| pair.get(at).map_or(NONE, |&b| BASE16[b as usize]));
+        if (high | low) < 16 {
+            out.put(&[(high << 4) | low]);
+            continue;
+        }
+        let at = number * 2;
+        return Err(if high == NONE {
+            (Reason::Character, Some(at))
+        } else if low == NONE && pair.len() == 2 {
+            (Reason::Character, Some(at + 1))
+        } else {
+            (Reason::Length, None)
+        });
+    }
+    Ok(())
+}
