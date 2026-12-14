@@ -43,18 +43,18 @@ const FAMILIES: [(&str, usize); 14] = [
     ("module-tables", 48),
     ("no-utf8", 549),
     ("octets", 724),
-    ("options", 222),
-    ("padding", 141),
+    ("options", 226),
+    ("padding", 145),
     ("rfc-vectors", 28),
     ("sampled", 600),
 ];
 
 /// The formats and the cases of each.
 const FORMATS: [(&str, usize); 4] = [
-    ("base16", 955),
-    ("base32", 907),
-    ("base64", 1102),
-    ("base64url", 841),
+    ("base16", 956),
+    ("base32", 910),
+    ("base64", 1105),
+    ("base64url", 842),
 ];
 
 #[test]
@@ -102,7 +102,7 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (14, 3805, 3741, 64)
+        (14, 3813, 3749, 64)
     );
     // The README's table of capabilities is held to the cases that mark each.
     assert_eq!(
