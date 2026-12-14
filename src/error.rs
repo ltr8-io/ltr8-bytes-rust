@@ -3,7 +3,8 @@ use core::fmt;
 
 /// Why a text is refused as no text of the encoding.
 ///
-/// A reason and its index are the same in every port of the project.
+/// A reason and its index name the same place in every port of the project. Here the index counts
+/// bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Reason {

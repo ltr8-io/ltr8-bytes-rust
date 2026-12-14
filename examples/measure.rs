@@ -12,6 +12,7 @@
 //! - `size-zero`: the same, of bytes that are zero, so that no page of it is touched unless read.
 
 use std::env;
+use std::hint::black_box;
 use std::time::Instant;
 
 use ltr8_bytes::{BytesParser, Encoding};
@@ -36,19 +37,33 @@ fn main() {
     let data: Vec<u8> = (0..octets).map(|n| (n * 7 + n / 251) as u8).collect();
     let mut text = encoding.text(&data).into_bytes();
     let (answer, nanos, size) = match what.as_str() {
-        "parse" => run(text.len(), || {
-            format!("{} octets", parser.parse(&text).expect("read").len())
-        }),
-        "is_valid" => run(text.len(), || format!("{}", parser.is_valid(&text))),
-        "text" => run(text.len(), || {
-            format!("{} characters", encoding.text(&data).len())
-        }),
+        "parse" => run(
+            text.len(),
+            5,
+            || parser.parse(&text),
+            |read| format!("{} octets", read.as_ref().expect("read").len()),
+        ),
+        "is_valid" => run(
+            text.len(),
+            5,
+            || parser.is_valid(&text),
+            |read| format!("{read}"),
+        ),
+        "text" => run(
+            text.len(),
+            5,
+            || encoding.text(&data),
+            |text| format!("{} characters", text.len()),
+        ),
         "fault" | "fault-last" => {
             let at = if what == "fault" { 0 } else { text.len() - 1 };
             text[at] = b'$';
-            run(text.len(), || {
-                format!("{:?}", parser.parse(&text).expect_err("refused"))
-            })
+            run(
+                text.len(),
+                5,
+                || parser.parse(&text),
+                |read| format!("{:?}", read.as_ref().expect_err("refused")),
+            )
         }
         "size" | "size-zero" => {
             let more = if what == "size" {
@@ -56,15 +71,19 @@ fn main() {
             } else {
                 vec![0; text.len() + 8]
             };
-            run(more.len(), || {
-                format!("{:?}", parser.parse(&more).expect_err("refused"))
-            })
+            // A refusal for size takes nanoseconds, so it is timed over many turns.
+            run(
+                more.len(),
+                2_000_000,
+                || parser.parse(&more),
+                |read| format!("{:?}", read.as_ref().expect_err("refused")),
+            )
         }
         other => panic!("{other} is no measure"),
     };
     println!(
-        "{what} {octets} octets, a text of {size} bytes: {answer}, {nanos} ns, {:.3} ns a byte",
-        nanos as f64 / size as f64
+        "{what} {octets} octets, a text of {size} bytes: {answer}, {nanos:.1} ns, {:.3} ns a byte",
+        nanos / size as f64
     );
 }
 
@@ -74,14 +93,28 @@ fn octets_plus(data: &[u8]) -> Vec<u8> {
     more
 }
 
-/// The best of five runs.
-fn run(size: usize, mut work: impl FnMut() -> String) -> (String, u128, usize) {
-    let mut best = u128::MAX;
-    let mut answer = String::new();
+/// The time of one call, the best of five runs of `turns` calls each. The answer is shown after
+/// the clock has stopped, and is of the last call.
+fn run<T>(
+    size: usize,
+    turns: u32,
+    mut call: impl FnMut() -> T,
+    show: impl Fn(&T) -> String,
+) -> (String, f64, usize) {
+    let mut best = f64::MAX;
+    let mut last = None;
     for _ in 0..5 {
+        // The last answer of the run before is dropped before this one starts, so that only one
+        // answer is held when the memory is read.
+        last = None;
         let start = Instant::now();
-        answer = work();
-        best = best.min(start.elapsed().as_nanos());
+        for turn in 0..turns {
+            let answer = black_box(call());
+            if turn + 1 == turns {
+                last = Some(answer);
+            }
+        }
+        best = best.min(start.elapsed().as_nanos() as f64 / f64::from(turns));
     }
-    (answer, best, size)
+    (show(&last.expect("a call")), best, size)
 }

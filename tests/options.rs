@@ -1,6 +1,6 @@
 //! The options: which make a parser, how they are judged, and what a parser is.
 
-use ltr8_bytes::{BytesError, BytesParser, Constraint, Encoding};
+use ltr8_bytes::{BytesError, BytesParser, BytesParserBuilder, Constraint, Encoding};
 
 const MIB: usize = 1024 * 1024;
 
@@ -64,6 +64,21 @@ fn options_that_admit_nothing_make_no_parser() {
     ];
     for (made, message) in refusals {
         assert_eq!(made.map(|_| ()), Err(message.to_owned()));
+    }
+}
+
+/// An option is a `usize`, and one past 32 bits is above 128 MiB where a `usize` holds it.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn an_option_past_32_bits_is_refused_and_not_cut() {
+    for number in [1usize << 32, (1 << 32) + 5, usize::MAX] {
+        for refused in [
+            built(|b| b.length(number)),
+            built(|b| b.min_length(number)),
+            built(|b| b.max_length(number)),
+        ] {
+            assert!(refused.is_err(), "{number}");
+        }
     }
 }
 
@@ -242,6 +257,30 @@ fn a_parser_and_a_builder_can_be_constants() {
         Ok(parser) => parser,
         Err(_) => panic!("no such parser"),
     };
+    // Each setter is a `const fn`, and so is `build`.
+    static RANGE: BytesParser = match BytesParser::builder(Encoding::Base32)
+        .min_length(1)
+        .max_length(9)
+        .length(5)
+        .build()
+    {
+        Ok(parser) => parser,
+        Err(_) => panic!("no such parser"),
+    };
+    const BUILDER: BytesParserBuilder = BytesParser::builder(Encoding::Base16)
+        .min_length(2)
+        .max_length(4)
+        .length(3);
+    assert!(RANGE.is_valid("MZXW6YTB"));
+    assert!(!RANGE.is_valid("MZXW6==="));
+    assert_eq!(
+        BUILDER.build(),
+        BytesParser::builder(Encoding::Base16)
+            .min_length(2)
+            .max_length(4)
+            .length(3)
+            .build()
+    );
     const ANY: BytesParser = BytesParser::new(Encoding::Base32);
     assert!(KEY.parse("AAECAwQFBgcICQoLDA0ODw==").is_ok());
     assert!(KEY.parse("AAECAwQFBgcICQoLDA0=").is_err());
@@ -251,7 +290,7 @@ fn a_parser_and_a_builder_can_be_constants() {
 /// The parsers of the encodings, and `Encoding`'s own reads, are one read.
 #[test]
 fn an_encodings_read_is_its_parser_with_no_option() {
-    for encoding in Encoding::ALL {
+    for &encoding in Encoding::ALL {
         let parser = BytesParser::new(encoding);
         for text in ["", "TWFu", "MZXW6===", "4d", "4D6", "====", "TQ=="] {
             assert_eq!(encoding.parse(text), parser.parse(text));

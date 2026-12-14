@@ -52,7 +52,8 @@ cargo build --locked --target thumbv7m-none-eabi    # a target with no standard 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
 toolchains come from the `rustup` on the runner, and no action but the checkout is used. A
 toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
-tests of `tests/limits.rs` make texts of 128 MiB, one at a time.
+tests of `tests/limits.rs` make texts of 128 MiB, one at a time, and need about 1.7 GB of memory
+at their peak, measured on macOS.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
@@ -96,8 +97,9 @@ permanent. The steps are not written yet.
 
 ## Conventions
 
-- No runtime dependency, and `serde_json` the only dev-dependency, at the oldest version that works,
-  1.0.30. `#![no_std]` with `alloc`, and no unsafe code, which `Cargo.toml` forbids.
+- No runtime dependency, and `serde_json` the only dev-dependency, at 1.0.30, the oldest
+  that is tested (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, and no unsafe code, which
+  `Cargo.toml` forbids.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
   comment says what.
@@ -113,7 +115,8 @@ permanent. The steps are not written yet.
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, which the
+- **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, and the 549
+  of `octets` run too, since a read takes bytes that are no UTF-8, which the
   port declares it lacks: no `&str` of Rust's holds one (`tests/hub`). The counts are asserted by
   family, by format and in all, and so is the README's table of capabilities, so a change of the
   pin changes them. The 12 cases that state an option below 0 run as refusals of the options, since
@@ -129,9 +132,12 @@ Each is easy to break silently; the test that holds it is named.
   (`the_options_are_judged_before_the_form_from_the_size`,
   `a_text_of_any_size_is_refused_for_its_size_alone`, and the suite's `options` and
   `choice-length-limit`).
-- **The cost of a refusal for size does not grow with the text**: it reads the last six bytes at
-  most. No test holds it, since none may hold a clock. `examples/measure.rs` with `size-zero` shows
-  it, and its figures are in the README.
+- **A refusal for size reads no more than the length and the last six bytes**: `octets_of` is given
+  those and no more, and asserts it, so that a count cannot sum or scan the text
+  (`the_size_is_judged_from_the_length_and_the_last_bytes_alone`,
+  `more_than_the_last_bytes_are_refused`, unit tests of `src/parser.rs`). That `parse` passes only
+  those is read in code, since no test may hold a clock: `examples/measure.rs` with `size-zero`
+  shows the cost, 3 to 4 ns, and its figures are in the README.
 - **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read at its
   size and one more, through every read (`tests/limits.rs`, all four tests).
 - **Options that admit nothing make no parser**, with the message that says which, and options that
@@ -172,6 +178,13 @@ Each is easy to break silently; the test that holds it is named.
   two variants of `BytesError`, which a `compile_fail` doctest on the type holds: a program cannot
   make one. `BuildError`'s field is private, held by a `compile_fail` doctest
   (`the_errors_and_their_enums_may_gain_a_member`).
+- **`Encoding::ALL` is a slice**, so that an encoding added later changes no type
+  (`the_encodings_are_the_four_of_the_rfc_in_its_order`).
+- **Each option is a `usize`, and one past 32 bits is refused and not cut**
+  (`an_option_past_32_bits_is_refused_and_not_cut`).
+- **Every setter, `build` and `new` are `const`**, so a `static` holds a parser that uses all three
+  options (`a_parser_and_a_builder_can_be_constants`). Every public type is `Copy`, `Eq` and
+  `Hash` (`every_public_type_is_copy_eq_and_hash`).
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), and a refusal has no `source`
   (`a_refusal_is_one_error_with_no_source`).

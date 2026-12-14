@@ -192,7 +192,7 @@ fn random_octets(random: &mut Random) -> Vec<u8> {
 #[test]
 fn random_octets_are_written_as_a_second_writer_writes_them_and_read_back() {
     let mut random = Random(0x4B79_7465_5F42_3634);
-    for encoding in Encoding::ALL {
+    for &encoding in Encoding::ALL {
         for _ in 0..4000 {
             let octets = random_octets(&mut random);
             let text = encoding.text(&octets);
@@ -227,7 +227,7 @@ fn random_texts_are_read_as_a_second_reading_reads_them() {
         ' ', '\n', '\r', '\t', '=', '=', '=', '$', '-', '+', '_', '/', 'é', '€', '😀', 'a', 'Z',
         '0', '1',
     ];
-    for encoding in Encoding::ALL {
+    for &encoding in Encoding::ALL {
         let letters: Vec<char> = alphabet(encoding).chars().collect();
         let (_, quantum) = shape(encoding);
         for round in 0..6000 {
@@ -272,7 +272,7 @@ fn random_texts_are_read_as_a_second_reading_reads_them() {
 #[test]
 fn the_options_judge_the_size_as_a_second_formula_does() {
     let mut random = Random(0x4F50_5449_4F4E_5321);
-    for encoding in Encoding::ALL {
+    for &encoding in Encoding::ALL {
         let (bits, _) = shape(encoding);
         for _ in 0..3000 {
             let octets = random_octets(&mut random);

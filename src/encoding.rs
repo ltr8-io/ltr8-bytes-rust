@@ -35,8 +35,9 @@ pub enum Encoding {
 }
 
 impl Encoding {
-    /// Every encoding, in the order of the RFC.
-    pub const ALL: [Self; 4] = [Self::Base64, Self::Base64Url, Self::Base32, Self::Base16];
+    /// Every encoding, in the order of the RFC. It is a slice and not an array, so that an
+    /// encoding added later changes no type.
+    pub const ALL: &[Self] = &[Self::Base64, Self::Base64Url, Self::Base32, Self::Base16];
 
     /// Reads the text to its octets.
     ///

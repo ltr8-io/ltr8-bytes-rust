@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::Encoding;
 use crate::error::{BuildError, BytesError, Constraint};
-use crate::read::read;
+use crate::read::{Filled, read};
 
 /// 16 MiB, the most octets that a read admits where no option says otherwise.
 const DEFAULT_MAX: u64 = 16 * 1024 * 1024;
@@ -89,57 +89,50 @@ impl BytesParser {
     /// The options are judged first.
     pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Vec<u8>, BytesError> {
         let text = text.as_ref();
-        let count = self.judge(octets_of(self.encoding, text))?;
-        let mut octets = Vec::new();
+        let count = octets_of(self.encoding, text.len(), tail(text));
+        self.judge(count)?;
+        let mut octets = Filled::default();
         read(self.encoding, text, count, &mut octets).map_err(syntax)?;
-        Ok(octets)
+        Ok(octets.finish())
     }
 
     /// Whether the text is one that [`parse`](Self::parse) reads. It makes no octets.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         let text = text.as_ref();
-        self.judge(octets_of(self.encoding, text))
-            .is_ok_and(|count| read(self.encoding, text, count, &mut ()).is_ok())
+        let count = octets_of(self.encoding, text.len(), tail(text));
+        self.judge(count)
+            .is_ok_and(|()| read(self.encoding, text, count, &mut ()).is_ok())
     }
 
     /// The option that these octets break, if any: the first of `min_length`, `max_length` and
     /// `length`.
     #[must_use]
     pub fn violation(&self, octets: &[u8]) -> Option<Constraint> {
-        self.judge(octets.len() as u128)
-            .err()
-            .map(|refusal| match refusal {
-                BytesError::Constraint { constraint, .. } => constraint,
-                _ => unreachable!("only an option refuses a number"),
-            })
+        match self.judge(octets.len()) {
+            Err(BytesError::Constraint { constraint, .. }) => Some(constraint),
+            _ => None,
+        }
     }
 
-    /// Judges a number of octets by the options. It is as large as the size of the text can make
-    /// it, so a number is judged as a `u128`.
-    fn judge(&self, count: u128) -> Result<usize, BytesError> {
-        let broken = |option: Option<usize>, refuses: fn(u128, u128) -> bool| {
-            option.is_some_and(|limit| refuses(count, limit as u128))
-        };
+    /// Judges a number of octets by the options. Every number is compared as a `u64`, which a
+    /// `usize` and the limits both fit.
+    fn judge(&self, count: usize) -> Result<(), BytesError> {
+        let n = count as u64;
         let max = match (self.max_length, self.length) {
-            (None, None) => Some(DEFAULT_MAX as usize),
-            (max, _) => max,
+            (None, None) => Some(DEFAULT_MAX),
+            (max, _) => max.map(|max| max as u64),
         };
-        let constraint = if broken(self.min_length, |n, min| n < min) {
+        let constraint = if self.min_length.is_some_and(|min| n < min as u64) {
             Constraint::MinLength
-        } else if broken(max, |n, max| n > max) {
+        } else if max.is_some_and(|max| n > max) {
             Constraint::MaxLength
-        } else if broken(self.length, |n, length| n != length) {
+        } else if self.length.is_some_and(|length| n != length as u64) {
             Constraint::Length
         } else {
-            // Within a limit that fits a `usize`, or no limit: a count past every limit that a
-            // `usize` can hold is saturated, and only a parser with a `length` reaches here.
-            return Ok(usize::try_from(count).unwrap_or(usize::MAX));
+            return Ok(());
         };
-        Err(BytesError::Constraint {
-            constraint,
-            count: usize::try_from(count).unwrap_or(usize::MAX),
-        })
+        Err(BytesError::Constraint { constraint, count })
     }
 }
 
@@ -221,23 +214,73 @@ const fn above(option: Option<usize>) -> bool {
     }
 }
 
+/// The last bytes of a text that its size is judged by: the `=` that end it, which are six at most
+/// that count.
+fn tail(text: &[u8]) -> &[u8] {
+    &text[text.len().saturating_sub(PADDING_READ)..]
+}
+
+/// The most bytes at the end of a text that `octets_of` reads.
+const PADDING_READ: usize = 6;
+
 /// The number of octets that a text of this size holds if it is of the encoding: its bytes less
-/// the `=` that end it, in characters of 6, 6, 5 and 4 bits, to the whole octet.
-fn octets_of(encoding: Encoding, text: &[u8]) -> u128 {
+/// the `=` that end it, in characters of 6, 6, 5 and 4 bits, to the whole octet. It is given the
+/// size and the last bytes of the text, and no more, so that a text of any size costs the same.
+fn octets_of(encoding: Encoding, size: usize, tail: &[u8]) -> usize {
+    assert!(
+        tail.len() <= PADDING_READ,
+        "the size of a text is judged by its last {PADDING_READ} bytes at most"
+    );
     let (bits, padding) = match encoding {
         Encoding::Base64 | Encoding::Base64Url => (6, 2),
         Encoding::Base32 => (5, 6),
         Encoding::Base16 => (4, 0),
     };
-    let padded = text
+    let padded = tail
         .iter()
         .rev()
         .take(padding)
         .take_while(|&&byte| byte == b'=')
         .count();
-    (text.len() - padded) as u128 * bits / 8
+    let characters = size - padded;
+    // The same as `characters * bits / 8`, which could overflow a `usize` where this cannot.
+    characters / 8 * bits + characters % 8 * bits / 8
 }
 
 fn syntax((reason, index): crate::read::Fault) -> BytesError {
     BytesError::Syntax { reason, index }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The size of a text is judged from its length and its last bytes, so that a text of any
+    /// length is counted at once: the text itself is not given, and a length no memory holds is
+    /// counted without overflow.
+    #[test]
+    fn the_size_is_judged_from_the_length_and_the_last_bytes_alone() {
+        for (encoding, bits, most) in [
+            (Encoding::Base64, 6, 2),
+            (Encoding::Base64Url, 6, 2),
+            (Encoding::Base32, 5, 6),
+            (Encoding::Base16, 4, 0),
+        ] {
+            for size in [6, 7, 8, 1 << 40, usize::MAX] {
+                for padding in 0..=6 {
+                    let tail = [b'='; 6];
+                    let tail = &tail[..padding];
+                    let padded = padding.min(most);
+                    let expected = (size - padded) as u128 * bits / 8;
+                    assert_eq!(octets_of(encoding, size, tail) as u128, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "judged by its last 6 bytes at most")]
+    fn more_than_the_last_bytes_are_refused() {
+        octets_of(Encoding::Base32, 7, b"=======");
+    }
 }

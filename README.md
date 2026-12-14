@@ -60,7 +60,7 @@ itself.
 
 | Name | What it does |
 |---|---|
-| `Encoding` | One of `Base64`, `Base64Url`, `Base32` and `Base16`; `Encoding::ALL` has them in the RFC's order |
+| `Encoding` | One of `Base64`, `Base64Url`, `Base32` and `Base16`; `Encoding::ALL`, a slice, has them in the RFC's order |
 | `Encoding::parse(text)` | Reads a text to its octets, or refuses it with a `BytesError` |
 | `Encoding::is_valid(text)` | Whether `parse` reads it, and makes no octets |
 | `Encoding::text(octets)` | The text of octets, padded |
@@ -115,8 +115,9 @@ A text is judged in this order, and refused for the first thing wrong:
 | `Padding` | in base64 and base64url, a `=` that begins a quantum, follows its first character, or follows its second without a second `=`; in base32, a run of `=` of a length with no quantum, at its first | the `=` |
 | `Trailing` | a character after the padding, in base64 and base64url | that character |
 
-Base32 gives no `Trailing`, and base16 only `Length` and `Character`. The reason and the index are
-the same in every port of the project. The message is this port's own and holds nothing of the text,
+Base32 gives no `Trailing`, and base16 only `Length` and `Character`. The reason and the index name
+the same place in every port of the project, and here the index counts bytes, where another port's
+may count another unit. The message is this port's own and holds nothing of the text,
 so a `BytesError` is safe to log.
 
 ## The limits
@@ -168,24 +169,26 @@ Two parsers are equal when they were made of the same encoding and options. One 
 
 ## How much it costs
 
-Measured with `examples/measure.rs`, a release build on one arm64 laptop, the best of five runs, at
-the greatest size the options admit: 128 MiB of octets, in a text of 171 to 256 MiB.
+Measured with `examples/measure.rs`, a release build on one arm64 laptop that other work was
+sharing, the best of five runs, at the greatest size the options admit: 128 MiB of octets, in a
+text of 171 to 256 MiB. The times of one run move by a tenth or more with the load.
 
 | | base64 | base32 | base16 |
 |---|---:|---:|---:|
-| `parse`, time a byte of the text | 1.15 ns | 0.75 ns | 1.40 ns |
-| `is_valid`, time a byte of the text | 0.33 ns | 0.33 ns | 0.57 ns |
-| `text`, time a byte of the text | 0.49 ns | 0.55 ns | 0.30 ns |
+| `parse`, time a byte of the text | 0.81 ns | 0.68 ns | 0.57 ns |
+| `is_valid`, time a byte of the text | 0.60 ns | 0.53 ns | 0.56 ns |
+| `text`, time a byte of the text | 0.48 ns | 0.55 ns | 0.31 ns |
 | `parse`, memory beyond the text | 128 MiB | 128 MiB | 128 MiB |
 | `is_valid`, memory beyond the text | none | none | none |
 
-A text past a limit costs its last six bytes and a comparison, about 250 ns, whatever its size,
-measured on a text of zero bytes that is never touched. A test holds the answer for 4 GiB of them,
-and a test holds no clock, so the cost is measured and not tested. A text within a limit that is
-malformed costs the count of its length first, about 0.13 ns a byte, and then what is read before
-the fault: one at the first character is refused after the count, and one at the last character
-reads the whole text. `parse` reserves the octets that the size says once the length is right, so
-the `Vec` it answers has exactly that capacity.
+A text past a limit costs a comparison on its length and its last six bytes, 3 to 4 ns whatever its
+size, timed over two million calls on a text of zero bytes that is never touched, with the answer
+shown after the clock stops. A test holds the answer for 1 GiB of them, and a test holds no clock,
+so the cost is measured and not tested. A text within a limit that is malformed costs the count of
+its length first, about 0.14 ns a byte, and then what is read before the fault: one at the first
+character is refused after the count, and one at the last character reads the whole text. `parse`
+reserves the octets that the size says once the length is right, so the `Vec` it answers has exactly
+that capacity.
 
 ## Requirements
 
@@ -207,7 +210,8 @@ cargo build --locked --target thumbv7m-none-eabi
 ```
 
 The build for `thumbv7m-none-eabi` needs `rustup target add thumbv7m-none-eabi`. The tests make
-texts of 128 MiB, and the suite is read from the hub at the commit the script pins.
+texts of 128 MiB, one at a time, and need about 1.7 GB of memory at their peak. The suite is read
+from the hub at the commit the script pins.
 
 ## Issues and contributions
 

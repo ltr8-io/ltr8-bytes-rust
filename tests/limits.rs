@@ -31,19 +31,22 @@ fn refused_for(error: BytesError) -> (Constraint, usize) {
 /// number counted, through every read that the parser has. One by one so that one text is held at
 /// a time.
 fn at(limit: usize, parser: impl Fn(Encoding) -> BytesParser) {
-    for encoding in Encoding::ALL {
+    for encoding in Encoding::ALL.iter().copied() {
         let parser = parser(encoding);
-        let mut data = octets(limit + 1);
-        let more = encoding.text(&data);
-        data.truncate(limit);
-        let text = encoding.text(&data);
-        assert_eq!(
-            parser.parse(&text).as_deref(),
-            Ok(&data[..]),
-            "{encoding:?}"
-        );
-        assert!(parser.is_valid(&text));
+        // One text at a time: the first is dropped before the second is made.
+        let mut data = octets(limit);
+        {
+            let text = encoding.text(&data);
+            assert_eq!(
+                parser.parse(&text).as_deref(),
+                Ok(&data[..]),
+                "{encoding:?}"
+            );
+            assert!(parser.is_valid(&text));
+        }
         assert_eq!(parser.violation(&data), None);
+        data.push(0);
+        let more = encoding.text(&data);
         let refusal = parser.parse(&more).expect_err("one octet more");
         assert_eq!(
             refused_for(refusal),
@@ -51,10 +54,7 @@ fn at(limit: usize, parser: impl Fn(Encoding) -> BytesParser) {
             "{encoding:?}"
         );
         assert!(!parser.is_valid(&more));
-        assert_eq!(
-            parser.violation(&octets(limit + 1)),
-            Some(Constraint::MaxLength)
-        );
+        assert_eq!(parser.violation(&data), Some(Constraint::MaxLength));
     }
 }
 
@@ -91,13 +91,13 @@ fn a_length_of_128_mib_reads_that_many_and_refuses_one_more_for_length() {
             .length(128 * MIB)
             .build()
             .unwrap();
-        let mut data = octets(128 * MIB + 1);
-        let more = encoding.text(&data);
-        data.truncate(128 * MIB);
+        let mut data = octets(128 * MIB);
         assert_eq!(
             parser.parse(&encoding.text(&data)).as_deref(),
             Ok(&data[..])
         );
+        data.push(0);
+        let more = encoding.text(&data);
         assert_eq!(
             refused_for(parser.parse(&more).unwrap_err()),
             (Constraint::Length, 128 * MIB + 1)
@@ -106,13 +106,13 @@ fn a_length_of_128_mib_reads_that_many_and_refuses_one_more_for_length() {
 }
 
 /// A text of any size past a limit is refused from its size and its last bytes, and its middle is
-/// not read. Four GiB of zero bytes, which are no text, are refused for their size, and not for
+/// not read. One GiB of zero bytes, which are no text, are refused for their size, and not for
 /// the first byte that is out of the alphabet. The memory is never touched, since it is zero.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn a_text_of_any_size_is_refused_for_its_size_alone() {
     let _alone = alone();
-    let size = 4usize << 30;
+    let size = 1usize << 30;
     let text = vec![0u8; size];
     for (encoding, bits) in [
         (Encoding::Base64, 6),

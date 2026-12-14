@@ -23,6 +23,20 @@ fn the_types_are_send_sync_unwind_safe_and_debug() {
     send_sync_unwind_safe::<Constraint>();
 }
 
+fn copy_eq_hash<T: Copy + Eq + std::hash::Hash>() {}
+
+/// What a program may do with each type: copy it, compare it, and key a map by it.
+#[test]
+fn every_public_type_is_copy_eq_and_hash() {
+    copy_eq_hash::<Encoding>();
+    copy_eq_hash::<BytesParser>();
+    copy_eq_hash::<BytesParserBuilder>();
+    copy_eq_hash::<BytesError>();
+    copy_eq_hash::<BuildError>();
+    copy_eq_hash::<Reason>();
+    copy_eq_hash::<Constraint>();
+}
+
 #[test]
 fn a_refusal_is_one_error_with_no_source() {
     let syntax = Encoding::Base64.parse("TWE").unwrap_err();
@@ -49,8 +63,10 @@ fn a_refusal_is_one_error_with_no_source() {
 
 #[test]
 fn the_encodings_are_the_four_of_the_rfc_in_its_order() {
+    // A slice and not an array, so that an encoding added later changes no type.
+    let all: &[Encoding] = Encoding::ALL;
     assert_eq!(
-        Encoding::ALL,
+        all,
         [
             Encoding::Base64,
             Encoding::Base64Url,

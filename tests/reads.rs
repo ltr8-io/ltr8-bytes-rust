@@ -62,7 +62,7 @@ fn octets_that_are_no_utf8_are_counted_as_the_contract_says() {
 /// and no fewer.
 #[test]
 fn each_octet_in_each_place_is_in_its_alphabet_or_refused_there() {
-    for encoding in Encoding::ALL {
+    for &encoding in Encoding::ALL {
         let alphabet: Vec<u8> = (0..=255u8)
             .filter(|&byte| encoding.is_valid(&padded(encoding, byte)))
             .collect();
@@ -96,7 +96,7 @@ fn padded(encoding: Encoding, byte: u8) -> Vec<u8> {
 /// no answer. An index counts from the start of the slice.
 #[test]
 fn a_range_of_a_larger_text_is_read_as_if_it_were_alone() {
-    for encoding in Encoding::ALL {
+    for &encoding in Encoding::ALL {
         for text in [
             "",
             "TWFu",
@@ -194,7 +194,7 @@ fn base64_and_base64url_differ_in_two_characters() {
 #[test]
 fn the_octets_are_exactly_those_read() {
     let octets: Vec<u8> = (0..=249).collect();
-    for encoding in Encoding::ALL {
+    for &encoding in Encoding::ALL {
         let text = encoding.text(&octets);
         let read = encoding.parse(&text).unwrap();
         assert_eq!(read, octets);

@@ -32,7 +32,7 @@ enum Asking {
 }
 
 /// The families of the suite and the cases of each, as the hub's README states them.
-const FAMILIES: [(&str, usize); 13] = [
+const FAMILIES: [(&str, usize); 14] = [
     ("alphabets", 554),
     ("beyond-ascii", 312),
     ("choice-length-limit", 311),
@@ -41,6 +41,7 @@ const FAMILIES: [(&str, usize); 13] = [
     ("host-decoders", 149),
     ("lengths", 70),
     ("module-tables", 48),
+    ("no-utf8", 549),
     ("octets", 724),
     ("options", 222),
     ("padding", 141),
@@ -50,10 +51,10 @@ const FAMILIES: [(&str, usize); 13] = [
 
 /// The formats and the cases of each.
 const FORMATS: [(&str, usize); 4] = [
-    ("base16", 839),
-    ("base32", 752),
-    ("base64", 963),
-    ("base64url", 702),
+    ("base16", 955),
+    ("base32", 907),
+    ("base64", 1102),
+    ("base64url", 841),
 ];
 
 #[test]
@@ -61,6 +62,7 @@ fn the_port_answers_every_case() {
     let suite = suite::read(&suite::directory("ltr8-bytes", "LTR8_HUB_BYTES"));
     let mut failures = Vec::new();
     let mut skipped = 0;
+    let mut octets = 0;
     let mut unspeakable = 0;
     let mut families: BTreeMap<&str, usize> = BTreeMap::new();
     let mut formats: BTreeMap<&str, usize> = BTreeMap::new();
@@ -71,6 +73,9 @@ fn the_port_answers_every_case() {
         if matches!(case.asked, Asked::LoneSurrogates) {
             skipped += 1;
             continue;
+        }
+        if matches!(case.asked, Asked::Octets(_)) {
+            octets += 1;
         }
         match judge(case) {
             Ok(Asking::Asked) => {}
@@ -97,12 +102,19 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (13, 3256, 3192, 64)
+        (14, 3805, 3741, 64)
     );
     // The README's table of capabilities is held to the cases that mark each.
     assert_eq!(
         suite.capabilities,
-        BTreeMap::from([("lone_surrogates".to_owned(), 64)])
+        BTreeMap::from([
+            ("lone_surrogates".to_owned(), 64),
+            ("octets".to_owned(), 549)
+        ])
+    );
+    assert_eq!(
+        octets, 549,
+        "the cases of octets are run, and none is skipped"
     );
     assert_eq!(
         unspeakable, 12,
