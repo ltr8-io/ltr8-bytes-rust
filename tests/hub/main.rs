@@ -1,4 +1,4 @@
-//! Asks the library every case of the hub's conformance suite.
+//! Asks the library every case of the hub's conformance suite but those of a lone surrogate.
 
 mod suite;
 
@@ -34,14 +34,14 @@ enum Asking {
 /// The families of the suite and the cases of each, as the hub's README states them.
 const FAMILIES: [(&str, usize); 14] = [
     ("alphabets", 554),
-    ("beyond-ascii", 312),
-    ("choice-length-limit", 311),
+    ("beyond-ascii", 320),
+    ("choice-length-limit", 411),
     ("choice-trailing-bits", 62),
     ("first-fault", 35),
     ("host-decoders", 149),
     ("lengths", 70),
     ("module-tables", 48),
-    ("no-utf8", 549),
+    ("no-utf8", 555),
     ("octets", 724),
     ("options", 226),
     ("padding", 145),
@@ -51,10 +51,10 @@ const FAMILIES: [(&str, usize); 14] = [
 
 /// The formats and the cases of each.
 const FORMATS: [(&str, usize); 4] = [
-    ("base16", 956),
-    ("base32", 910),
-    ("base64", 1105),
-    ("base64url", 842),
+    ("base16", 962),
+    ("base32", 916),
+    ("base64", 1156),
+    ("base64url", 893),
 ];
 
 #[test]
@@ -102,18 +102,18 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (14, 3813, 3749, 64)
+        (14, 3927, 3863, 64)
     );
     // The README's table of capabilities is held to the cases that mark each.
     assert_eq!(
         suite.capabilities,
         BTreeMap::from([
             ("lone_surrogates".to_owned(), 64),
-            ("octets".to_owned(), 549)
+            ("octets".to_owned(), 555)
         ])
     );
     assert_eq!(
-        octets, 549,
+        octets, 555,
         "the cases of octets are run, and none is skipped"
     );
     assert_eq!(
