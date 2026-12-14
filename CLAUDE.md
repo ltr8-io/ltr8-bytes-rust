@@ -116,7 +116,7 @@ permanent. The steps are not written yet.
 Each is easy to break silently; the test that holds it is named.
 
 - **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, which the
-  port declares it lacks: no `&str` of Rust's holds one. The 549 of `octets` run too, since a read
+  port declares it lacks: no `&str` of Rust's holds one. The 555 of `octets` run too, since a read
   takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by
   family, by format and in all, and so is the README's table of capabilities, so a change of the
   pin changes them. The 12 cases that state an option below 0 run as refusals of the options, since
