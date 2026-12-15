@@ -69,8 +69,9 @@ pub enum BytesError {
     Constraint {
         /// The option that is broken: the first of `MinLength`, `MaxLength` and `Length` that is.
         constraint: Constraint,
-        /// The number of octets, counted from the size of the text, which is what the options
-        /// judge before any character is read.
+        /// The number of octets, counted from the size of the text and, where the size does not
+        /// settle the options, its code points: what the options judge before any character is
+        /// read.
         count: usize,
     },
 }

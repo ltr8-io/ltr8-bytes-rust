@@ -100,12 +100,14 @@ impl BytesParser {
         Ok(octets.finish())
     }
 
-    /// Whether the text is one that [`parse`](Self::parse) reads. It makes no octets.
+    /// Whether the text is one that [`parse`](Self::parse) reads. It makes no octets. A text that
+    /// `read` accepts is ASCII, and its code points are its bytes, so the options are judged from
+    /// the size alone and a text that they refuse is refused unread.
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         let text = text.as_ref();
-        self.judge_text(text)
-            .is_ok_and(|count| read(self.encoding, text, count, &mut ()).is_ok())
+        let count = octets_of(self.encoding, text.len(), tail(text));
+        self.judge(count).is_ok() && read(self.encoding, text, count, &mut ()).is_ok()
     }
 
     /// The option that these octets break, if any: the first of `min_length`, `max_length` and

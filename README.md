@@ -104,7 +104,8 @@ lower case.
 
 A text is judged in this order, and refused for the first thing wrong:
 
-1. **The options**, from the size of the text and before any character is read (below).
+1. **The options**, from the size of the text and, where the size does not settle them, its code
+   points: a text that they admit at every count its size allows is not read for them (below).
 2. **The length**, in characters, which has to be a whole number of quanta. A character is a code
    point, and each maximal subpart of an ill-formed sequence of UTF-8 (the Unicode Standard, section
    3.9) is one, as ltr8-unicode-units counts it: `E2 82` is one character, and `ED A0 80`, the
@@ -182,20 +183,22 @@ text of 171 to 256 MiB. The times of one run move by a tenth or more with the lo
 
 | | base64 | base32 | base16 |
 |---|---:|---:|---:|
-| `parse`, time a byte of the text | 0.81 ns | 0.68 ns | 0.57 ns |
-| `is_valid`, time a byte of the text | 0.60 ns | 0.53 ns | 0.56 ns |
-| `text`, time a byte of the text | 0.48 ns | 0.55 ns | 0.31 ns |
+| `parse`, time a byte of the text | 0.93 ns | 0.86 ns | 0.75 ns |
+| `is_valid`, time a byte of the text | 0.77 ns | 0.70 ns | 0.74 ns |
+| `text`, time a byte of the text | 0.48 ns | 0.54 ns | 0.26 ns |
 | `parse`, memory beyond the text | 128 MiB | 128 MiB | 128 MiB |
 | `is_valid`, memory beyond the text | none | none | none |
 
 A text within the limits costs a comparison on its length and its last six bytes. A text past a
 limit is counted in code points, since the refusal states the number: 0.32 ns a byte, so 57 ms for
-the 179 MB of base64 that is one octet past 128 MiB, 68 ms for base32 and 84 ms for base16, timed
+the 179 MB of base64 that is one octet past 128 MiB, 68 ms for base32 and 85 ms for base16, timed
 over 20 calls on a text of zero bytes with the answer shown after the clock stops. A test holds the
-answer for 1 GiB of them, and a test holds no clock, so the cost is measured and not tested. A text
-within a limit that is malformed costs the count of its length first, about 0.14 ns a byte, and then
-what is read before the fault: one at the first character is refused after the count, and one at the
-last character reads the whole text. `parse` reserves the octets that the size says once the length
+answer for 1 GiB of them, and a test holds no clock, so the cost is measured and not tested. A read
+counts the code points of any text it reads before it reads a character, at the same 0.32 ns a
+byte, and then what is read before the fault: a text with a fault at the first character is refused
+after the count, and one at the last character reads the whole text. `is_valid` judges the options
+from the size alone, since a text that it accepts is ASCII, so it reads nothing of a text that an
+option refuses. `parse` reserves the octets that the size says once the length
 is right, so the `Vec` it answers has exactly that capacity.
 
 ## Requirements

@@ -359,3 +359,56 @@ fn an_encodings_read_is_its_parser_with_no_option() {
         }
     }
 }
+
+/// `is_valid` judges the options from the size alone, since a text that is read is ASCII: it
+/// answers what `parse` does for texts of every width of UTF-8 and of ill-formed subparts, under
+/// options that the text's size, its code points and its padding each decide.
+#[test]
+fn is_valid_answers_what_parse_does_under_every_option() {
+    let pieces: [&[u8]; 9] = [
+        b"A",
+        b"=",
+        b"AA",
+        b"\xC3\xA9",
+        b"\xE2\x82\xAC",
+        b"\xF0\x9F\x98\x80",
+        b"\xFF",
+        b"\xE2\x82",
+        b"QUJD",
+    ];
+    let mut texts: Vec<Vec<u8>> = vec![Vec::new(), b"QUJD".to_vec(), b"QQ==".to_vec()];
+    for i in 0..300usize {
+        let mut text = Vec::new();
+        for j in 0..(i % 23) {
+            text.extend_from_slice(pieces[(i * 7 + j * j + j / 3) % pieces.len()]);
+        }
+        texts.push(text);
+    }
+    for encoding in [
+        Encoding::Base64,
+        Encoding::Base64Url,
+        Encoding::Base32,
+        Encoding::Base16,
+    ] {
+        let mut parsers = vec![BytesParser::new(encoding)];
+        for (min, max) in [(0, 0), (0, 1), (1, 3), (2, 9), (3, 3), (0, 100)] {
+            parsers.push(
+                BytesParser::builder(encoding)
+                    .min_length(min)
+                    .max_length(max)
+                    .build()
+                    .unwrap(),
+            );
+        }
+        parsers.push(BytesParser::builder(encoding).length(3).build().unwrap());
+        for parser in &parsers {
+            for text in &texts {
+                assert_eq!(
+                    parser.is_valid(text),
+                    parser.parse(text).is_ok(),
+                    "{encoding:?}, {text:?}"
+                );
+            }
+        }
+    }
+}
