@@ -7,6 +7,8 @@ use crate::write::write;
 
 /// One of the four encodings of RFC 4648.
 ///
+/// A minor version may add an encoding; a caller that matches every one keeps a default arm.
+///
 /// Each writes octets as characters of an alphabet of ASCII letters, digits and signs, padded with
 /// `=` to a whole quantum, and reads that text back. The text is the alphabet and its padding and
 /// nothing else: a space, a line break and a character of another alphabet are refused, as section
