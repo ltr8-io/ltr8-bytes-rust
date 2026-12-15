@@ -1,5 +1,7 @@
 use alloc::vec::Vec;
 
+use ltr8_unicode_units::code_point_length;
+
 use crate::Encoding;
 use crate::error::{BuildError, BytesError, Constraint};
 use crate::read::{Filled, read};
@@ -20,13 +22,16 @@ const UPPER_BOUND: u64 = 128 * 1024 * 1024;
 /// | `max_length` | at most this many | 16 MiB, which is 16,777,216, or any number where `length` is set |
 /// | `length` | exactly this many | any number |
 ///
-/// They are judged before any character is read, from the size of the text: its bytes, less the
-/// `=` that end it, up to two in base64 and base64url, six in base32 and none in base16, that
-/// many characters of 6, 6, 5 and 4 bits to the whole octet. For a text of the encoding that is
-/// the number of octets read. For any other it decides alone whether the options or the form
-/// refuse it. So a text past a limit is refused without being read, whatever its size, and the
-/// text of more than 128 MiB of octets is refused by every parser. Where the number breaks more
-/// than one option, the first of `min_length`, `max_length` and `length` is named.
+/// They are judged before any character is judged, from the size of the text: its code points, each
+/// maximal subpart of ill-formed UTF-8 one, less the `=` that end it, up to two in base64 and
+/// base64url, six in base32 and none in base16, that many characters of 6, 6, 5 and 4 bits to the
+/// whole octet. For a text of the encoding that is the number of octets read. For any other it
+/// decides alone whether the options or the form refuse it. A text of n bytes holds n/4 code points
+/// at least and n at most, so a text that the options admit at both is judged from its length and
+/// its last bytes, and is not read for them. A text that an option refuses, or that falls between,
+/// is counted once, which reads it, since the refusal states the number. The text of more than
+/// 128 MiB of octets is refused by every parser. Where the number breaks more than one option, the
+/// first of `min_length`, `max_length` and `length` is named.
 ///
 /// A `max_length` of 0 admits the empty text. A `length` needs no `max_length` beside it, so a
 /// `length` of 20 MiB makes a parser, and a `min_length` of 20 MiB makes one only with a
@@ -89,8 +94,7 @@ impl BytesParser {
     /// The options are judged first.
     pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Vec<u8>, BytesError> {
         let text = text.as_ref();
-        let count = octets_of(self.encoding, text.len(), tail(text));
-        self.judge(count)?;
+        let count = self.judge_text(text)?;
         let mut octets = Filled::default();
         read(self.encoding, text, count, &mut octets).map_err(syntax)?;
         Ok(octets.finish())
@@ -100,9 +104,8 @@ impl BytesParser {
     #[must_use]
     pub fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
         let text = text.as_ref();
-        let count = octets_of(self.encoding, text.len(), tail(text));
-        self.judge(count)
-            .is_ok_and(|()| read(self.encoding, text, count, &mut ()).is_ok())
+        self.judge_text(text)
+            .is_ok_and(|count| read(self.encoding, text, count, &mut ()).is_ok())
     }
 
     /// The option that these octets break, if any: the first of `min_length`, `max_length` and
@@ -113,6 +116,25 @@ impl BytesParser {
             Err(BytesError::Constraint { constraint, .. }) => Some(constraint),
             _ => None,
         }
+    }
+
+    /// Judges a text by the options and answers the octets that its code points stand for. A text
+    /// that the options admit at both the fewest code points that its bytes hold and the most is
+    /// not read, and the number answered is the greatest it can be: no text of the encoding has
+    /// fewer.
+    /// Any other is counted, so that the number of a refusal is exact.
+    fn judge_text(&self, text: &[u8]) -> Result<usize, BytesError> {
+        let tail = tail(text);
+        let padded = padding(self.encoding, tail);
+        let most = octets_of(self.encoding, text.len(), tail);
+        let fewest = padded + (text.len() - padded).div_ceil(4);
+        let least = octets_of(self.encoding, fewest, tail);
+        if self.judge(least).is_ok() && self.judge(most).is_ok() {
+            return Ok(most);
+        }
+        let count = octets_of(self.encoding, code_point_length(text), tail);
+        self.judge(count)?;
+        Ok(count)
     }
 
     /// Judges a number of octets by the options. Every number is compared as a `u64`, which a
@@ -223,28 +245,37 @@ fn tail(text: &[u8]) -> &[u8] {
 /// The most bytes at the end of a text that `octets_of` reads.
 const PADDING_READ: usize = 6;
 
-/// The number of octets that a text of this size holds if it is of the encoding: its bytes less
-/// the `=` that end it, in characters of 6, 6, 5 and 4 bits, to the whole octet. It is given the
-/// size and the last bytes of the text, and no more, so that a text of any size costs the same.
+/// The number of octets that a text of this many code points holds if it is of the encoding: them
+/// less the `=` that end it, in characters of 6, 6, 5 and 4 bits, to the whole octet. It is given
+/// the size and the last bytes of the text, and no more, so that a text of any size costs the same.
 fn octets_of(encoding: Encoding, size: usize, tail: &[u8]) -> usize {
+    let bits = match encoding {
+        Encoding::Base64 | Encoding::Base64Url => 6,
+        Encoding::Base32 => 5,
+        Encoding::Base16 => 4,
+    };
+    let characters = size - padding(encoding, tail);
+    // The same as `characters * bits / 8`, which could overflow a `usize` where this cannot.
+    characters / 8 * bits + characters % 8 * bits / 8
+}
+
+/// The `=` that end a text, no more than the encoding's padding may be, from its last bytes. Each
+/// is a code point of its own, whatever the bytes before it.
+fn padding(encoding: Encoding, tail: &[u8]) -> usize {
     assert!(
         tail.len() <= PADDING_READ,
         "the size of a text is judged by its last {PADDING_READ} bytes at most"
     );
-    let (bits, padding) = match encoding {
-        Encoding::Base64 | Encoding::Base64Url => (6, 2),
-        Encoding::Base32 => (5, 6),
-        Encoding::Base16 => (4, 0),
+    let most = match encoding {
+        Encoding::Base64 | Encoding::Base64Url => 2,
+        Encoding::Base32 => 6,
+        Encoding::Base16 => 0,
     };
-    let padded = tail
-        .iter()
+    tail.iter()
         .rev()
-        .take(padding)
+        .take(most)
         .take_while(|&&byte| byte == b'=')
-        .count();
-    let characters = size - padded;
-    // The same as `characters * bits / 8`, which could overflow a `usize` where this cannot.
-    characters / 8 * bits + characters % 8 * bits / 8
+        .count()
 }
 
 fn syntax((reason, index): crate::read::Fault) -> BytesError {
@@ -276,6 +307,92 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The verdict of a text is the exact count's, and an exact number is stated where one refuses.
+    /// A text that the options admit at the fewest and the most is not counted: the number it gets
+    /// is the greatest its bytes can stand for.
+    #[test]
+    fn a_text_is_judged_as_its_code_points_are_and_counted_only_where_that_matters() {
+        let pieces: [&[u8]; 8] = [
+            b"A",
+            "\u{e9}".as_bytes(),
+            "\u{20ac}".as_bytes(),
+            "\u{1F600}".as_bytes(),
+            b"\x80",
+            b"\xE2\x82",
+            b"=",
+            b"\xED\xA0\x80",
+        ];
+        let mut texts: Vec<Vec<u8>> = Vec::new();
+        for i in 0..400usize {
+            let mut text = Vec::new();
+            for j in 0..i % 37 {
+                text.extend_from_slice(pieces[(i * 7 + j * j + j / 3) % pieces.len()]);
+            }
+            text.extend(core::iter::repeat_n(b'=', i % 9));
+            texts.push(text);
+        }
+        let limits = [
+            (None, None, None),
+            (None, Some(3), None),
+            (Some(2), Some(3), None),
+            (Some(1), Some(9), Some(4)),
+            (None, None, Some(5)),
+            (Some(3), None, Some(3)),
+            (None, Some(0), Some(0)),
+            (None, Some(1), None),
+            (Some(4), Some(12), None),
+        ];
+        for &encoding in Encoding::ALL {
+            for (min, max, length) in limits {
+                let mut builder = BytesParser::builder(encoding);
+                if let Some(min) = min {
+                    builder = builder.min_length(min);
+                }
+                if let Some(max) = max {
+                    builder = builder.max_length(max);
+                }
+                if let Some(length) = length {
+                    builder = builder.length(length);
+                }
+                let Ok(parser) = builder.build() else {
+                    continue;
+                };
+                for text in &texts {
+                    let exact = octets_of(encoding, code_point_length(text), tail(text));
+                    let most = octets_of(encoding, text.len(), tail(text));
+                    match (parser.judge_text(text), parser.judge(exact)) {
+                        (Ok(said), Ok(())) => assert!(said == exact || said == most, "{text:?}"),
+                        (Err(said), Err(want)) => assert_eq!(said, want, "{text:?}"),
+                        (said, want) => panic!("{text:?}: {said:?}, wanted {want:?}"),
+                    }
+                }
+            }
+        }
+        // Not counted: four characters of two bytes are 4 octets of base16 by their bytes, and 2
+        // by their code points, and a maximum of 100 admits both.
+        let parser = BytesParser::new(Encoding::Base16);
+        assert_eq!(
+            parser.judge_text("\u{e9}\u{e9}\u{e9}\u{e9}".as_bytes()),
+            Ok(4)
+        );
+        // Counted, since a maximum of 3 is between the two.
+        let parser = BytesParser::builder(Encoding::Base16)
+            .max_length(3)
+            .build()
+            .unwrap();
+        assert_eq!(
+            parser.judge_text("\u{e9}\u{e9}\u{e9}\u{e9}".as_bytes()),
+            Ok(2)
+        );
+        assert_eq!(
+            parser.judge_text("\u{e9}".repeat(8).as_bytes()),
+            Err(BytesError::Constraint {
+                constraint: Constraint::MaxLength,
+                count: 4
+            })
+        );
     }
 
     #[test]

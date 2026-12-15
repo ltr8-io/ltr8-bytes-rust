@@ -10,31 +10,55 @@ fn refusal(encoding: Encoding, text: &[u8]) -> (Reason, Option<usize>) {
     }
 }
 
-/// An octet of 0x80 to 0xBF continues a character and counts none, and any other counts one, so
-/// that a text that is no UTF-8 is judged by the same count as one that is.
+/// Octets that are no UTF-8 are judged by the same count as a text: each maximal subpart of an
+/// ill-formed sequence (Unicode section 3.9) is one character, so that `E2 82` is one, and `ED A0
+/// 80`, the octets of an encoded surrogate, three.
 #[test]
 fn octets_that_are_no_utf8_are_counted_as_the_contract_says() {
     use Reason::{Character, Length};
-    // Four continuation octets are no character: the length is whole, and each is outside.
+    // Four octets that continue nothing are four characters: the length is whole, and each is
+    // outside.
     assert_eq!(refusal(Encoding::Base64, &[0x80; 4]), (Character, Some(0)));
     assert_eq!(refusal(Encoding::Base16, &[0xBF; 6]), (Character, Some(0)));
-    // Four octets of 0xC0 and above are four characters, a whole quantum.
     assert_eq!(refusal(Encoding::Base64, &[0xFF; 4]), (Character, Some(0)));
     assert_eq!(refusal(Encoding::Base64Url, &[0xC0; 3]), (Length, None));
-    // A lone continuation after four characters is none, so the length is still whole.
-    assert_eq!(refusal(Encoding::Base64, b"TWFu\x80"), (Character, Some(4)));
-    assert_eq!(refusal(Encoding::Base64, b"TW\x80Fu"), (Character, Some(2)));
+    // BF alone is one character, so the length is not whole, and a fifth octet breaks it.
+    assert_eq!(refusal(Encoding::Base64, b"TWFu\x80"), (Length, None));
+    assert_eq!(refusal(Encoding::Base64, b"TWF\x80"), (Character, Some(3)));
+    assert_eq!(refusal(Encoding::Base64, b"TW\x80Fu"), (Length, None));
+    assert_eq!(refusal(Encoding::Base64, b"TW\x80F"), (Character, Some(2)));
+    assert_eq!(refusal(Encoding::Base64, b"TWF\xFF\x80"), (Length, None));
+    // One that begins a character and is cut is one subpart, with what it holds of it.
+    assert_eq!(refusal(Encoding::Base64, b"TWF\xC3"), (Character, Some(3)));
     assert_eq!(
-        refusal(Encoding::Base64, b"TWF\xFF\x80"),
+        refusal(Encoding::Base64, b"TWF\xE2\x82"),
         (Character, Some(3))
     );
-    // One that begins a character and is cut: the next octet is the character's first or its own.
-    assert_eq!(refusal(Encoding::Base64, b"TWF\xC3"), (Character, Some(3)));
+    assert_eq!(refusal(Encoding::Base64, b"TW\xE2\x82"), (Length, None));
+    assert_eq!(
+        refusal(Encoding::Base64, b"TWF\xF0\x9F\x98"),
+        (Character, Some(3))
+    );
+    // An encoded surrogate is three, and an overlong form two.
+    assert_eq!(
+        refusal(Encoding::Base64, b"T\xED\xA0\x80"),
+        (Character, Some(1))
+    );
+    assert_eq!(refusal(Encoding::Base64, b"TW\xED\xA0\x80"), (Length, None));
+    assert_eq!(
+        refusal(Encoding::Base64, b"TW\xC0\x80"),
+        (Character, Some(2))
+    );
+    assert_eq!(refusal(Encoding::Base64, b"T\xC0\x80"), (Length, None));
     assert_eq!(
         refusal(Encoding::Base32, b"MZXW6YT\xC3"),
         (Character, Some(7))
     );
-    assert_eq!(refusal(Encoding::Base32, b"MZXW6YT\x80"), (Length, None));
+    assert_eq!(
+        refusal(Encoding::Base32, b"MZXW6YT\x80"),
+        (Character, Some(7))
+    );
+    assert_eq!(refusal(Encoding::Base32, b"MZXW6YT\x80A"), (Length, None));
     assert_eq!(
         refusal(Encoding::Base16, b"4d\xFF\xFE"),
         (Character, Some(2))
@@ -203,5 +227,75 @@ fn the_octets_are_exactly_those_read() {
             octets.len(),
             "{encoding:?}: a read reserves what it needs"
         );
+    }
+}
+
+/// The count of code points that the library takes is Table 3-7's, which this reads a second time
+/// with no code of the library's: a lead byte and the continuation bytes that its table admits,
+/// and what stops short is one subpart. Every run of up to four octets of 25 values that begin,
+/// continue and break a sequence, and 20,000 of up to 40.
+#[test]
+fn the_count_of_code_points_is_table_3_7s() {
+    fn subparts(octets: &[u8]) -> usize {
+        let (mut at, mut count) = (0, 0);
+        while at < octets.len() {
+            let lead = octets[at];
+            at += 1;
+            count += 1;
+            let rest: &[(u8, u8)] = match lead {
+                0xC2..=0xDF => &[(0x80, 0xBF)],
+                0xE0 => &[(0xA0, 0xBF), (0x80, 0xBF)],
+                0xED => &[(0x80, 0x9F), (0x80, 0xBF)],
+                0xE1..=0xEF => &[(0x80, 0xBF), (0x80, 0xBF)],
+                0xF0 => &[(0x90, 0xBF), (0x80, 0xBF), (0x80, 0xBF)],
+                0xF1..=0xF3 => &[(0x80, 0xBF), (0x80, 0xBF), (0x80, 0xBF)],
+                0xF4 => &[(0x80, 0x8F), (0x80, 0xBF), (0x80, 0xBF)],
+                _ => &[],
+            };
+            for &(low, high) in rest {
+                match octets.get(at) {
+                    Some(&b) if (low..=high).contains(&b) => at += 1,
+                    _ => break,
+                }
+            }
+        }
+        count
+    }
+    let values = [
+        0x00u8, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xE1,
+        0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF3, 0xF4, 0xF5, 0xFF,
+    ];
+    let mut octets = Vec::new();
+    let every = |octets: &[u8]| {
+        assert_eq!(
+            ltr8_unicode_units::code_point_length(octets),
+            subparts(octets),
+            "{octets:02X?}"
+        );
+    };
+    for size in 0..=4usize {
+        for n in 0..values.len().pow(size as u32) {
+            octets.clear();
+            let mut rest = n;
+            for _ in 0..size {
+                octets.push(values[rest % values.len()]);
+                rest /= values.len();
+            }
+            every(&octets);
+        }
+    }
+    let mut state = 0x7AB1E_u64;
+    for _ in 0..20_000 {
+        octets.clear();
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        for _ in 0..(state >> 40) % 40 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            octets.push(values[((state >> 33) as usize) % values.len()]);
+        }
+        every(&octets);
     }
 }

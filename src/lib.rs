@@ -6,7 +6,8 @@
 //! - [`BytesError`] says why a text is refused, and where.
 //!
 //! The octets are a `Vec<u8>` and a `&[u8]`, and the text is anything that gives its bytes. The
-//! library reads and writes each encoding itself, and has no dependency.
+//! library reads and writes each encoding itself. Its one dependency is ltr8-unicode-units, which
+//! counts code points; it needs `alloc`, through that crate as well.
 //!
 //! ```
 //! use ltr8_bytes::Encoding;

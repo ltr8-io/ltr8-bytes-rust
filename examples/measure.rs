@@ -9,7 +9,7 @@
 //!   a padded encoding can be refused for its size and not read.
 //! - `size`: a text of one more octet than the largest that the options admit, refused. The options
 //!   admit `octets`.
-//! - `size-zero`: the same, of bytes that are zero, so that no page of it is touched unless read.
+//! - `size-zero`: the same, of bytes that are zero, which are read to count.
 
 use std::env;
 use std::hint::black_box;
@@ -71,10 +71,10 @@ fn main() {
             } else {
                 vec![0; text.len() + 8]
             };
-            // A refusal for size takes nanoseconds, so it is timed over many turns.
+            // A refusal for size counts the code points of the text, so few turns time it.
             run(
                 more.len(),
-                2_000_000,
+                20,
                 || parser.parse(&more),
                 |read| format!("{:?}", read.as_ref().expect_err("refused")),
             )

@@ -267,7 +267,7 @@ fn random_texts_are_read_as_a_second_reading_reads_them() {
     }
 }
 
-/// The options are judged from the size of the text, which a second formula says: the characters
+/// The options are judged from the size of the text, which a second formula says: the code points
 /// that are not padding, times their bits, over 8.
 #[test]
 fn the_options_judge_the_size_as_a_second_formula_does() {
@@ -290,7 +290,7 @@ fn the_options_judge_the_size_as_a_second_formula_does() {
                         Encoding::Base32 => 6,
                         _ => 2,
                     });
-            let count = (text.len() - padding) * bits / 8;
+            let count = (text.chars().count() - padding) * bits / 8;
             let [a, b, c] = [0, 1, 2].map(|_| random.below(count + 3));
             let parser = BytesParser::builder(encoding)
                 .min_length(a.min(b))

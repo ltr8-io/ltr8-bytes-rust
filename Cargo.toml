@@ -14,6 +14,10 @@ keywords = ["base64", "base32", "base16", "rfc4648", "encoding"]
 categories = ["encoding", "parser-implementations", "no-std"]
 include = ["/src/", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
 
+[dependencies]
+# Counts the code points of a text, each maximal subpart of ill-formed UTF-8 one.
+ltr8-unicode-units = "1.0"
+
 [dev-dependencies]
 # Reads the hub's conformance suite.
 serde_json = "1.0.30"
