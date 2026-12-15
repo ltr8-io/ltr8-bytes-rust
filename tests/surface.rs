@@ -97,15 +97,16 @@ fn the_errors_and_their_enums_may_gain_a_member() {
     assert_eq!(encoding(Encoding::Base16), "known");
 }
 
-/// The library has no dependency, and the one dev-dependency reads the suite.
+/// The library's one dependency is ltr8-unicode-units at 1.0, and nothing else is: the one
+/// dev-dependency reads the suite.
 #[test]
-fn the_library_has_no_dependency() {
+fn the_library_depends_on_ltr8_unicode_units_alone() {
     let manifest = include_str!("../Cargo.toml");
     let tables: Vec<&str> = manifest
         .lines()
         .filter(|line| line.starts_with('['))
         .collect();
-    assert!(!tables.contains(&"[dependencies]"), "{tables:?}");
+    assert!(tables.contains(&"[dependencies]"), "{tables:?}");
     assert!(
         !tables
             .iter()
@@ -118,5 +119,15 @@ fn the_library_has_no_dependency() {
             .any(|table| table.starts_with("[build-dependencies")),
         "{tables:?}"
     );
+    let section = manifest
+        .split("[dependencies]")
+        .nth(1)
+        .and_then(|rest| rest.split("\n[").next())
+        .unwrap();
+    let dependencies: Vec<&str> = section
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .collect();
+    assert_eq!(dependencies, ["ltr8-unicode-units = \"1.0\""]);
     assert!(manifest.contains("publish = false") && manifest.contains("version = \"0.0.0\""));
 }

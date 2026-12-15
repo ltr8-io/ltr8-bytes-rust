@@ -191,7 +191,7 @@ fn the_options_are_judged_before_the_form_from_the_size() {
         .build()
         .unwrap();
     assert_eq!(refused(&none, "=="), Some((Constraint::Length, 1)));
-    // A refused text is of the size of its bytes, which are more than its characters.
+    // A refused text is of the size of its code points, which are fewer than its bytes.
     let six = BytesParser::builder(Encoding::Base64)
         .max_length(6)
         .min_length(6)
@@ -199,12 +199,73 @@ fn the_options_are_judged_before_the_form_from_the_size() {
         .unwrap();
     assert_eq!(
         refused(&six, "AAA\u{e9}\u{e9}"),
-        Some((Constraint::MinLength, 5))
+        Some((Constraint::MinLength, 3))
     );
-    assert!(matches!(
-        six.parse("AAA\u{20ac}\u{20ac}"),
-        Err(BytesError::Syntax { .. })
-    ));
+    // Eight characters are six octets, whatever their bytes, and then the form refuses them.
+    for text in [
+        "AAAAAA\u{e9}\u{e9}",
+        "AAAAAA\u{20ac}\u{20ac}",
+        "A\u{1F600}\u{1F600}AAAAA",
+    ] {
+        assert!(
+            matches!(six.parse(text), Err(BytesError::Syntax { .. })),
+            "{text}"
+        );
+    }
+}
+
+/// A limit counts the code points of the text and not its bytes: at the limit, one under and one
+/// over, for a character of each width of UTF-8 and for the maximal subparts of ill-formed octets,
+/// which are one each. In base16 two characters are an octet.
+#[test]
+fn a_limit_counts_code_points_and_not_bytes() {
+    let characters: [(&str, &[u8]); 7] = [
+        ("1 octet", b"A"),
+        ("2 octets", "\u{e9}".as_bytes()),
+        ("3 octets", "\u{20ac}".as_bytes()),
+        ("4 octets", "\u{1F600}".as_bytes()),
+        ("a lone octet", b"\xFF"),
+        ("a cut sequence", b"\xE2\x82"),
+        ("a cut sequence of four", b"\xF0\x9F\x98"),
+    ];
+    for (name, one) in characters {
+        for m in [0usize, 1, 3, 100] {
+            let parser = BytesParser::builder(Encoding::Base16)
+                .max_length(m)
+                .build()
+                .unwrap();
+            for (n, over) in [
+                (2 * m, false),
+                (2 * m + 1, false),
+                (2 * m + 2, true),
+                (2 * m + 3, true),
+            ] {
+                let text = one.repeat(n);
+                let refused = match parser.parse(&text) {
+                    Err(BytesError::Constraint {
+                        constraint, count, ..
+                    }) => Some((constraint, count)),
+                    _ => None,
+                };
+                let want = over.then_some((Constraint::MaxLength, n * 4 / 8));
+                assert_eq!(refused, want, "{name} x {n}, max_length {m}");
+                assert!(!over || !parser.is_valid(&text), "{name} x {n}");
+            }
+        }
+    }
+    let exact = BytesParser::builder(Encoding::Base16)
+        .length(2)
+        .build()
+        .unwrap();
+    for (_, one) in characters {
+        for (n, over) in [(3usize, true), (4, false), (5, false), (7, true), (8, true)] {
+            let refused = matches!(
+                exact.parse(&one.repeat(n)),
+                Err(BytesError::Constraint { .. })
+            );
+            assert_eq!(refused, over, "{one:02X?} x {n}");
+        }
+    }
 }
 
 /// A setter called twice keeps the second.
@@ -295,6 +356,59 @@ fn an_encodings_read_is_its_parser_with_no_option() {
         for text in ["", "TWFu", "MZXW6===", "4d", "4D6", "====", "TQ=="] {
             assert_eq!(encoding.parse(text), parser.parse(text));
             assert_eq!(encoding.is_valid(text), parser.is_valid(text));
+        }
+    }
+}
+
+/// `is_valid` judges the options from the size alone, since a text that is read is ASCII: it
+/// answers what `parse` does for texts of every width of UTF-8 and of ill-formed subparts, under
+/// options that the text's size, its code points and its padding each decide.
+#[test]
+fn is_valid_answers_what_parse_does_under_every_option() {
+    let pieces: [&[u8]; 9] = [
+        b"A",
+        b"=",
+        b"AA",
+        b"\xC3\xA9",
+        b"\xE2\x82\xAC",
+        b"\xF0\x9F\x98\x80",
+        b"\xFF",
+        b"\xE2\x82",
+        b"QUJD",
+    ];
+    let mut texts: Vec<Vec<u8>> = vec![Vec::new(), b"QUJD".to_vec(), b"QQ==".to_vec()];
+    for i in 0..300usize {
+        let mut text = Vec::new();
+        for j in 0..(i % 23) {
+            text.extend_from_slice(pieces[(i * 7 + j * j + j / 3) % pieces.len()]);
+        }
+        texts.push(text);
+    }
+    for encoding in [
+        Encoding::Base64,
+        Encoding::Base64Url,
+        Encoding::Base32,
+        Encoding::Base16,
+    ] {
+        let mut parsers = vec![BytesParser::new(encoding)];
+        for (min, max) in [(0, 0), (0, 1), (1, 3), (2, 9), (3, 3), (0, 100)] {
+            parsers.push(
+                BytesParser::builder(encoding)
+                    .min_length(min)
+                    .max_length(max)
+                    .build()
+                    .unwrap(),
+            );
+        }
+        parsers.push(BytesParser::builder(encoding).length(3).build().unwrap());
+        for parser in &parsers {
+            for text in &texts {
+                assert_eq!(
+                    parser.is_valid(text),
+                    parser.parse(text).is_ok(),
+                    "{encoding:?}, {text:?}"
+                );
+            }
         }
     }
 }

@@ -1,13 +1,15 @@
 //! Reads a text to octets, or says whether it is of the encoding. The text is bytes, and an index
 //! counts them.
 //!
-//! The text is judged as the hub's README says: its length in characters first, which are the
-//! bytes but for those of 0x80 to 0xBF; then, in base32, the run of `=` that ends it; then from
-//! the left. No byte beyond ASCII is in an alphabet, so the first one is a fault, and every byte
-//! before it stands at its character's place.
+//! The text is judged as the hub's README says: its length in characters first, which are its code
+//! points, each maximal subpart of ill-formed UTF-8 one, as ltr8-unicode-units counts them; then,
+//! in base32, the run of `=` that ends it; then from the left. No byte beyond ASCII is in an
+//! alphabet, so the first one is a fault, and every byte before it stands at its character's place.
 
 use alloc::vec;
 use alloc::vec::Vec;
+
+use ltr8_unicode_units::code_point_length;
 
 use crate::Encoding;
 use crate::error::Reason;
@@ -107,15 +109,22 @@ static BASE16: [u8; 256] = table(
     ],
 );
 
-/// The number of characters of a text: a byte of 0x80 to 0xBF continues one, and any other begins
-/// one. It is the number of code points where the text is UTF-8, and the contract's number where
-/// it is not.
-fn characters(text: &[u8]) -> usize {
-    text.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
+/// The code points of `text`, as ltr8-unicode-units counts them. Every count of a text's code
+/// points goes through here, so that a test can hold how often a text is counted.
+pub(crate) fn code_points(text: &[u8]) -> usize {
+    #[cfg(test)]
+    counted::COUNTS.with(|counts| counts.set(counts.get() + 1));
+    code_point_length(text)
 }
 
 /// Reads `text`, whose size the options have judged, and puts its octets in `out`. `count` is the
 /// number of octets that its size says it holds.
+///
+/// A text that is of the encoding is ASCII, and its code points are its bytes, so only a refused
+/// text needs them counted. A text whose size is no whole number of quanta is refused if its code
+/// points are no whole number either, and else it holds a byte beyond ASCII, which the scan finds.
+/// Of one whose size is whole, the scan comes first, and a fault it finds is a refusal for the
+/// length where the code points are not whole.
 pub(crate) fn read<O: Out>(
     encoding: Encoding,
     text: &[u8],
@@ -127,14 +136,19 @@ pub(crate) fn read<O: Out>(
         Encoding::Base32 => 8,
         Encoding::Base16 => 2,
     };
-    if characters(text) % quantum != 0 {
+    let whole = text.len() % quantum == 0;
+    if !whole && code_points(text) % quantum != 0 {
         return Err((Reason::Length, None));
     }
-    match encoding {
+    let read = match encoding {
         Encoding::Base64 => base64(text, &BASE64, count, out),
         Encoding::Base64Url => base64(text, &BASE64URL, count, out),
         Encoding::Base32 => base32(text, count, out),
         Encoding::Base16 => base16(text, count, out),
+    };
+    match read {
+        Err(_) if whole && code_points(text) % quantum != 0 => Err((Reason::Length, None)),
+        read => read,
     }
 }
 
@@ -277,4 +291,22 @@ fn base16<O: Out>(text: &[u8], count: usize, out: &mut O) -> Result<(), Fault> {
         });
     }
     Ok(())
+}
+
+/// How often the thread has counted a text, for the tests.
+#[cfg(test)]
+pub(crate) mod counted {
+    use std::cell::Cell;
+    use std::thread_local;
+
+    thread_local! {
+        pub(crate) static COUNTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Runs `f` and answers how many times it counted a text.
+    pub(crate) fn during<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let before = COUNTS.with(Cell::get);
+        let answer = f();
+        (answer, COUNTS.with(Cell::get) - before)
+    }
 }

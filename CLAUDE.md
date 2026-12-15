@@ -97,9 +97,9 @@ permanent. The steps are not written yet.
 
 ## Conventions
 
-- No runtime dependency, and `serde_json` the only dev-dependency, at 1.0.30, the oldest
-  that is tested (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, and no unsafe code, which
-  `Cargo.toml` forbids.
+- One runtime dependency, ltr8-unicode-units 1.0, and `serde_json` the only dev-dependency, at
+  1.0.30, the oldest that is tested (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, and no
+  unsafe code, which `Cargo.toml` forbids.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
   comment says what.
@@ -127,17 +127,24 @@ Each is easy to break silently; the test that holds it is named.
   (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
-- **The options are judged first, from the size of the text, and no character is read**: a text
-  past a limit is refused for its size whatever it holds
+- **The options are judged first, from the code points of the text, and no character is judged**
   (`the_options_are_judged_before_the_form_from_the_size`,
   `a_text_of_any_size_is_refused_for_its_size_alone`, and the suite's `options` and
-  `choice-length-limit`).
-- **A refusal for size reads no more than the length and the last six bytes**: `octets_of` is given
-  those and no more, and asserts it, so that a count cannot sum or scan the text
-  (`the_size_is_judged_from_the_length_and_the_last_bytes_alone`,
-  `more_than_the_last_bytes_are_refused`, unit tests of `src/parser.rs`). That `parse` passes only
-  those is read in code, since no test may hold a clock: `examples/measure.rs` with `size-zero`
-  shows the cost, 3 to 4 ns, and its figures are in the README.
+  `choice-length-limit`). A limit counts code points and not bytes, at the limit and either side,
+  for each width and each subpart (`a_limit_counts_code_points_and_not_bytes`).
+- **A text that the options admit is not read for them**: `octets_of` is given the length and the
+  last six bytes and no more, and asserts it, and `judge_text` counts a text only where the options
+  do not admit it at both the fewest code points its bytes can hold and the most, which then states
+  the number a refusal gives
+  (`a_text_is_judged_as_its_code_points_are_and_counted_only_where_that_matters`,
+  `the_size_is_judged_from_the_length_and_the_last_bytes_alone`,
+  `more_than_the_last_bytes_are_refused`, unit tests of `src/parser.rs`). A text past a limit is
+  counted, and its cost, 0.31 ns a byte, is in the README: `examples/measure.rs` with `size-zero`.
+- **An accepted text is not counted in code points**: it is ASCII, so `read` scans it first and
+  counts only a refused text, and `is_valid` judges the options from the size alone. A counter of
+  the thread under `cfg(test)`, which every count goes through, holds both
+  (`an_accepted_text_is_not_counted_and_is_valid_counts_no_text_for_a_limit`,
+  `reading_before_counting_gives_the_verdict_of_counting_first`, unit tests of `src/parser.rs`).
 - **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read at its
   size and one more, through every read (`tests/limits.rs`, all four tests).
 - **Options that admit nothing make no parser**, with the message that says which, and options that
@@ -145,9 +152,11 @@ Each is easy to break silently; the test that holds it is named.
   `options_that_admit_something_make_a_parser`).
 - **The constraint named is the first broken of `min_length`, `max_length` and `length`**, and
   `max_length` has no default where `length` is set (`the_first_option_that_is_broken_is_named`).
-- **The length is counted in characters, a byte from 0x80 to 0xBF counting none**, whether the text
-  is UTF-8 or not (`octets_that_are_no_utf8_are_counted_as_the_contract_says`, and the suite's
-  `beyond-ascii`).
+- **The length is counted in code points, each maximal subpart of ill-formed UTF-8 one**, whether
+  the text is UTF-8 or not (`octets_that_are_no_utf8_are_counted_as_the_contract_says`,
+  `the_count_of_code_points_is_table_3_7s`, and the suite's `beyond-ascii` and `no-utf8`).
+- **A refusal holds nothing of the text**: no run of three bytes and no fault is in its message or
+  its `Debug`, and it has no source (`a_refusal_holds_nothing_of_the_text_on_every_path`).
 - **The order of judging is the length, then in base32 the run of `=`, then the characters from the
   left** (the suite's `first-fault` and `padding`, and
   `random_texts_are_read_as_a_second_reading_reads_them`).
@@ -188,5 +197,6 @@ Each is easy to break silently; the test that holds it is named.
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), and a refusal has no `source`
   (`a_refusal_is_one_error_with_no_source`).
-- **The library has no dependency** (`the_library_has_no_dependency`), and needs no standard
-  library: CI builds for `thumbv7m-none-eabi`.
+- **The library's one dependency is ltr8-unicode-units 1.0**
+  (`the_library_depends_on_ltr8_unicode_units_alone`), and it needs no standard library but `alloc`:
+  CI builds for `thumbv7m-none-eabi`.

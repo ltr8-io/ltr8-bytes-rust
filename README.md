@@ -2,8 +2,10 @@
 
 `ltr8-bytes` is a Rust library that reads and writes the base encodings of
 [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648): base64, base64url, base32 and base16. It reads
-a text strictly, as the RFC requires, and refuses it with a reason and a place. It has no
-dependency, needs no standard library, and uses no `unsafe`.
+a text strictly, as the RFC requires, and refuses it with a reason and a place. Its one dependency
+is [ltr8-unicode-units](https://crates.io/crates/ltr8-unicode-units) 1.0, which counts code points.
+It needs no standard library but needs `alloc`, since ltr8-unicode-units does, and uses no
+`unsafe`.
 
 It is the Rust port of the ltr8-bytes project, one library in several languages, whose hub is
 [ltr8-io/ltr8-bytes](https://github.com/ltr8-io/ltr8-bytes). The documentation of the ltr8 libraries
@@ -102,10 +104,12 @@ lower case.
 
 A text is judged in this order, and refused for the first thing wrong:
 
-1. **The options**, from the size of the text and before any character is read (below).
-2. **The length**, in characters, which has to be a whole number of quanta. A character is a byte
-   but for those from 0x80 to 0xBF, which continue one, so that a text that is no UTF-8 is counted
-   as one that is.
+1. **The options**, from the size of the text and, where the size does not settle them, its code
+   points: a text that they admit at every count its size allows is not read for them (below).
+2. **The length**, in characters, which has to be a whole number of quanta. A character is a code
+   point, and each maximal subpart of an ill-formed sequence of UTF-8 (the Unicode Standard, section
+   3.9) is one, as ltr8-unicode-units counts it: `E2 82` is one character, and `ED A0 80`, the
+   octets of an encoded surrogate, three.
 3. In base32, **the run of `=` that ends the text**.
 4. **Each character, from the left.**
 
@@ -150,11 +154,14 @@ fn main() -> Result<(), ltr8_bytes::BuildError> {
 }
 ```
 
-The number of octets is counted from the size of the text: its bytes, less the `=` that end it, up
-to two in base64 and base64url, six in base32 and none in base16, that many characters of 6, 6, 5
-and 4 bits to the whole octet. For a text of the encoding that is the number of octets read. For
-any other it decides alone whether the options or the form refuse it. So a text past a limit is
-refused without being read, whatever its size, and a `BytesError::Constraint` names the option
+The number of octets is counted from the size of the text: its code points, less the `=` that end
+it, up to two in base64 and base64url, six in base32 and none in base16, that many characters of 6,
+6, 5 and 4 bits to the whole octet. For a text of the encoding that is the number of octets read.
+For any other it decides alone whether the options or the form refuse it. A text of n bytes holds
+n/4 code points at least and n at most, so a text that the options admit at both is judged from its
+length and its last six bytes, and is not read for them. A text that an option refuses, or that
+falls between, is counted once, which reads it, since the refusal states the number. A
+`BytesError::Constraint` names the option
 broken, the first of `MinLength`, `MaxLength` and `Length`, and the number counted. A malformed
 text is a `BytesError::Syntax`, and the two are told apart by the variant.
 
@@ -176,26 +183,35 @@ text of 171 to 256 MiB. The times of one run move by a tenth or more with the lo
 
 | | base64 | base32 | base16 |
 |---|---:|---:|---:|
-| `parse`, time a byte of the text | 0.81 ns | 0.68 ns | 0.57 ns |
-| `is_valid`, time a byte of the text | 0.60 ns | 0.53 ns | 0.56 ns |
-| `text`, time a byte of the text | 0.48 ns | 0.55 ns | 0.31 ns |
+| `parse`, time a byte of the text | 0.63 ns | 0.53 ns | 0.43 ns |
+| `is_valid`, time a byte of the text | 0.43 ns | 0.35 ns | 0.42 ns |
+| `text`, time a byte of the text | 0.47 ns | 0.53 ns | 0.26 ns |
 | `parse`, memory beyond the text | 128 MiB | 128 MiB | 128 MiB |
 | `is_valid`, memory beyond the text | none | none | none |
 
-A text past a limit costs a comparison on its length and its last six bytes, 3 to 4 ns whatever its
-size, timed over two million calls on a text of zero bytes that is never touched, with the answer
-shown after the clock stops. A test holds the answer for 1 GiB of them, and a test holds no clock,
-so the cost is measured and not tested. A text within a limit that is malformed costs the count of
-its length first, about 0.14 ns a byte, and then what is read before the fault: one at the first
-character is refused after the count, and one at the last character reads the whole text. `parse`
-reserves the octets that the size says once the length is right, so the `Vec` it answers has exactly
-that capacity.
+A text within the limits costs a comparison on its length and its last six bytes. A text past a
+limit is counted in code points, since the refusal states the number: 0.31 ns a byte, so 55 ms for
+the 179 MB of base64 that is one octet past 128 MiB, 66 ms for base32 and 84 ms for base16, timed
+over 20 calls on a text of zero bytes with the answer shown after the clock stops. A test holds the
+answer for 1 GiB of them, and a test holds no clock, so the cost is measured and not tested.
+
+A text that is of the encoding is ASCII, so its code points are its bytes and a read does not count
+them: it scans, and only a text that is refused is counted, to tell a refusal for the length from
+one for a fault. A text whose size is no whole number of quanta is counted first, and any other is
+counted after the scan finds a fault in it, so a text with a fault at the first character costs the
+scan to it and then the count, and one at the last character reads the whole text and counts it.
+`is_valid` judges the options from the size alone, since a text that it accepts is ASCII, so it
+reads nothing of a text that an option refuses. A test holds with a counter that an accepted text
+is not counted, and that `is_valid` counts no text for a limit. `parse` reserves the octets that the
+size says before it scans, so the `Vec` it answers has exactly that capacity.
 
 ## Requirements
 
 - Rust 1.85 or later, edition 2024.
-- The library needs `alloc` and not the standard library, and builds for `thumbv7m-none-eabi`. It
-  has no dependency.
+- The library needs `alloc` and not the standard library, and builds for `thumbv7m-none-eabi`.
+  ltr8-unicode-units 1.0 declares `extern crate alloc` unconditionally, so a `no_std` program that
+  uses this library needs a global allocator through it as well. Its one dependency is
+  ltr8-unicode-units 1.0.
 
 ## Building
 
