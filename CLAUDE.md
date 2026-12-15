@@ -139,7 +139,12 @@ Each is easy to break silently; the test that holds it is named.
   (`a_text_is_judged_as_its_code_points_are_and_counted_only_where_that_matters`,
   `the_size_is_judged_from_the_length_and_the_last_bytes_alone`,
   `more_than_the_last_bytes_are_refused`, unit tests of `src/parser.rs`). A text past a limit is
-  counted, and its cost, 0.32 ns a byte, is in the README: `examples/measure.rs` with `size-zero`.
+  counted, and its cost, 0.31 ns a byte, is in the README: `examples/measure.rs` with `size-zero`.
+- **An accepted text is not counted in code points**: it is ASCII, so `read` scans it first and
+  counts only a refused text, and `is_valid` judges the options from the size alone. A counter of
+  the thread under `cfg(test)`, which every count goes through, holds both
+  (`an_accepted_text_is_not_counted_and_is_valid_counts_no_text_for_a_limit`,
+  `reading_before_counting_gives_the_verdict_of_counting_first`, unit tests of `src/parser.rs`).
 - **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read at its
   size and one more, through every read (`tests/limits.rs`, all four tests).
 - **Options that admit nothing make no parser**, with the message that says which, and options that

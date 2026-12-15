@@ -183,23 +183,27 @@ text of 171 to 256 MiB. The times of one run move by a tenth or more with the lo
 
 | | base64 | base32 | base16 |
 |---|---:|---:|---:|
-| `parse`, time a byte of the text | 0.93 ns | 0.86 ns | 0.75 ns |
-| `is_valid`, time a byte of the text | 0.77 ns | 0.70 ns | 0.74 ns |
-| `text`, time a byte of the text | 0.48 ns | 0.54 ns | 0.26 ns |
+| `parse`, time a byte of the text | 0.63 ns | 0.53 ns | 0.43 ns |
+| `is_valid`, time a byte of the text | 0.43 ns | 0.35 ns | 0.42 ns |
+| `text`, time a byte of the text | 0.47 ns | 0.53 ns | 0.26 ns |
 | `parse`, memory beyond the text | 128 MiB | 128 MiB | 128 MiB |
 | `is_valid`, memory beyond the text | none | none | none |
 
 A text within the limits costs a comparison on its length and its last six bytes. A text past a
-limit is counted in code points, since the refusal states the number: 0.32 ns a byte, so 57 ms for
-the 179 MB of base64 that is one octet past 128 MiB, 68 ms for base32 and 85 ms for base16, timed
+limit is counted in code points, since the refusal states the number: 0.31 ns a byte, so 55 ms for
+the 179 MB of base64 that is one octet past 128 MiB, 66 ms for base32 and 84 ms for base16, timed
 over 20 calls on a text of zero bytes with the answer shown after the clock stops. A test holds the
-answer for 1 GiB of them, and a test holds no clock, so the cost is measured and not tested. A read
-counts the code points of any text it reads before it reads a character, at the same 0.32 ns a
-byte, and then what is read before the fault: a text with a fault at the first character is refused
-after the count, and one at the last character reads the whole text. `is_valid` judges the options
-from the size alone, since a text that it accepts is ASCII, so it reads nothing of a text that an
-option refuses. `parse` reserves the octets that the size says once the length
-is right, so the `Vec` it answers has exactly that capacity.
+answer for 1 GiB of them, and a test holds no clock, so the cost is measured and not tested.
+
+A text that is of the encoding is ASCII, so its code points are its bytes and a read does not count
+them: it scans, and only a text that is refused is counted, to tell a refusal for the length from
+one for a fault. A text whose size is no whole number of quanta is counted first, and any other is
+counted after the scan finds a fault in it, so a text with a fault at the first character costs the
+scan to it and then the count, and one at the last character reads the whole text and counts it.
+`is_valid` judges the options from the size alone, since a text that it accepts is ASCII, so it
+reads nothing of a text that an option refuses. A test holds with a counter that an accepted text
+is not counted, and that `is_valid` counts no text for a limit. `parse` reserves the octets that the
+size says before it scans, so the `Vec` it answers has exactly that capacity.
 
 ## Requirements
 

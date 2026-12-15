@@ -1,10 +1,8 @@
 use alloc::vec::Vec;
 
-use ltr8_unicode_units::code_point_length;
-
 use crate::Encoding;
 use crate::error::{BuildError, BytesError, Constraint};
-use crate::read::{Filled, read};
+use crate::read::{Filled, code_points, read};
 
 /// 16 MiB, the most octets that a read admits where no option says otherwise.
 const DEFAULT_MAX: u64 = 16 * 1024 * 1024;
@@ -134,7 +132,7 @@ impl BytesParser {
         if self.judge(least).is_ok() && self.judge(most).is_ok() {
             return Ok(most);
         }
-        let count = octets_of(self.encoding, code_point_length(text), tail);
+        let count = octets_of(self.encoding, code_points(text), tail);
         self.judge(count)?;
         Ok(count)
     }
@@ -286,7 +284,11 @@ fn syntax((reason, index): crate::read::Fault) -> BytesError {
 
 #[cfg(test)]
 mod tests {
+    use ltr8_unicode_units::code_point_length;
+
     use super::*;
+    use crate::error::Reason;
+    use crate::read::counted;
 
     /// The size of a text is judged from its length and its last bytes, so that a text of any
     /// length is counted at once: the text itself is not given, and a length no memory holds is
@@ -401,5 +403,109 @@ mod tests {
     #[should_panic(expected = "judged by its last 6 bytes at most")]
     fn more_than_the_last_bytes_are_refused() {
         octets_of(Encoding::Base32, 7, b"=======");
+    }
+
+    /// A text that is accepted is not counted, by `parse` or by `is_valid`, and a text that is
+    /// refused is counted once at most by each, and by `is_valid` never for a limit: it judges the
+    /// options from the size alone. The count is held by a counter of the thread.
+    #[test]
+    fn an_accepted_text_is_not_counted_and_is_valid_counts_no_text_for_a_limit() {
+        let small = |encoding| {
+            BytesParser::builder(encoding)
+                .max_length(3)
+                .build()
+                .unwrap()
+        };
+        for (encoding, accepted) in [
+            (Encoding::Base64, "QUJD"),
+            (Encoding::Base64Url, "QQ=="),
+            (Encoding::Base32, "MFRGG==="),
+            (Encoding::Base16, "414243"),
+        ] {
+            let parser = BytesParser::new(encoding);
+            assert_eq!(counted::during(|| parser.is_valid(accepted)), (true, 0));
+            assert_eq!(
+                counted::during(|| parser.parse(accepted).is_ok()),
+                (true, 0)
+            );
+        }
+        // A fault in a text of whole size is counted once, to tell it from a length.
+        let parser = BytesParser::new(Encoding::Base64);
+        assert_eq!(counted::during(|| parser.is_valid("QU$D")), (false, 1));
+        assert_eq!(
+            counted::during(|| parser.is_valid("QUJDQUJD\u{e9}")),
+            (false, 1)
+        );
+        // A size that is no whole number of quanta is counted, since it may be only a length.
+        assert_eq!(counted::during(|| parser.is_valid("QUJ")), (false, 1));
+        // A text past a limit is refused by `is_valid` unread, and counted once by `parse`.
+        for (encoding, over) in [
+            (Encoding::Base64, "QUJDQUJD"),
+            (Encoding::Base32, "MFRGGZDFMFRGGZDF"),
+            (Encoding::Base16, "41424344"),
+        ] {
+            let parser = small(encoding);
+            assert_eq!(
+                counted::during(|| parser.is_valid(over)),
+                (false, 0),
+                "{encoding:?}"
+            );
+            let (refused, counts) = counted::during(|| parser.parse(over));
+            assert!(
+                matches!(refused, Err(BytesError::Constraint { .. })),
+                "{encoding:?}"
+            );
+            assert_eq!(counts, 1, "{encoding:?}");
+        }
+        // And a text of the encoding that a limit admits is judged from its size, uncounted.
+        assert_eq!(
+            counted::during(|| small(Encoding::Base64).parse("QUJD").is_ok()),
+            (true, 0)
+        );
+    }
+
+    /// The verdicts are those of counting first, over texts of every width of UTF-8 and of
+    /// ill-formed subparts, under the options: a text is refused for its length where its code
+    /// points are no whole number of quanta, whatever else is wrong with it.
+    #[test]
+    fn reading_before_counting_gives_the_verdict_of_counting_first() {
+        let pieces: [&[u8]; 8] = [
+            b"A",
+            b"=",
+            b"\xC3\xA9",
+            b"\xE2\x82\xAC",
+            b"\xF0\x9F\x98\x80",
+            b"\xFF",
+            b"\xE2\x82",
+            b"Q",
+        ];
+        for encoding in [
+            Encoding::Base64,
+            Encoding::Base64Url,
+            Encoding::Base32,
+            Encoding::Base16,
+        ] {
+            let quantum = match encoding {
+                Encoding::Base64 | Encoding::Base64Url => 4,
+                Encoding::Base32 => 8,
+                Encoding::Base16 => 2,
+            };
+            for i in 0..2000usize {
+                let mut text = Vec::new();
+                for j in 0..(i % 19) {
+                    text.extend_from_slice(pieces[(i * 5 + j * j + j / 2) % pieces.len()]);
+                }
+                let mut counted_first = None;
+                if code_point_length(&text) % quantum != 0 {
+                    counted_first = Some((Reason::Length, None));
+                }
+                let got = read(encoding, &text, text.len(), &mut ()).err();
+                if let Some(want) = counted_first {
+                    assert_eq!(got, Some(want), "{encoding:?}, {text:?}");
+                } else if let Some((reason, _)) = got {
+                    assert_ne!(reason, Reason::Length, "{encoding:?}, {text:?}");
+                }
+            }
+        }
     }
 }

@@ -23,6 +23,10 @@
 
 extern crate alloc;
 
+// The tests count with a thread-local, which the standard library has.
+#[cfg(test)]
+extern crate std;
+
 mod encoding;
 mod error;
 mod parser;
