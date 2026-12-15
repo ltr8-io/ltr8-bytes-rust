@@ -109,8 +109,8 @@ static BASE16: [u8; 256] = table(
     ],
 );
 
-/// The code points of `text`, as ltr8-unicode-units counts them. Every count of a text's code points
-/// goes through here, so that a test can hold how often a text is counted.
+/// The code points of `text`, as ltr8-unicode-units counts them. Every count of a text's code
+/// points goes through here, so that a test can hold how often a text is counted.
 pub(crate) fn code_points(text: &[u8]) -> usize {
     #[cfg(test)]
     counted::COUNTS.with(|counts| counts.set(counts.get() + 1));
