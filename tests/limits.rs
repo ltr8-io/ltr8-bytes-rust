@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use ltr8_bytes::{BytesError, BytesParser, Constraint, Encoding};
+use ltr8_bytes::{BytesParser, BytesParserError, Constraint, Encoding};
 
 const MIB: usize = 1024 * 1024;
 
@@ -18,9 +18,9 @@ fn octets(count: usize) -> Vec<u8> {
     (0..count).map(|n| (n * 7 + n / 251) as u8).collect()
 }
 
-fn refused_for(error: BytesError) -> (Constraint, usize) {
+fn refused_for(error: BytesParserError) -> (Constraint, usize) {
     match error {
-        BytesError::Constraint {
+        BytesParserError::Constraint {
             constraint, count, ..
         } => (constraint, count),
         other => panic!("{other:?} is no refusal of an option"),

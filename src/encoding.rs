@@ -1,7 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::error::BytesError;
+use crate::error::BytesParserError;
 use crate::parser::BytesParser;
 use crate::write::write;
 
@@ -50,7 +50,7 @@ impl Encoding {
     /// # Errors
     ///
     /// The text is of more than 16 MiB of octets, or it is not of the encoding.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(self, text: &T) -> Result<Vec<u8>, BytesError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(self, text: &T) -> Result<Vec<u8>, BytesParserError> {
         BytesParser::new(self).parse(text)
     }
 

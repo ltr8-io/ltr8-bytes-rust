@@ -5,7 +5,7 @@ mod suite;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use ltr8_bytes::{BytesError, BytesParser, Constraint, Encoding, Reason};
+use ltr8_bytes::{BytesParser, BytesParserError, Constraint, Encoding, Reason};
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
 
@@ -424,10 +424,10 @@ fn ask<T: AsRef<[u8]> + ?Sized>(parser: &BytesParser, text: &T) -> Said {
     said_of(parser.parse(text))
 }
 
-fn said_of(answer: Result<Vec<u8>, BytesError>) -> Said {
+fn said_of(answer: Result<Vec<u8>, BytesParserError>) -> Said {
     match answer {
         Ok(octets) => Said::Accepted(hex(&octets)),
-        Err(BytesError::Syntax { reason, index, .. }) => Said::Reason(
+        Err(BytesParserError::Syntax { reason, index, .. }) => Said::Reason(
             match reason {
                 Reason::Length => "LENGTH",
                 Reason::Character => "CHARACTER",
@@ -437,7 +437,7 @@ fn said_of(answer: Result<Vec<u8>, BytesError>) -> Said {
             },
             index,
         ),
-        Err(BytesError::Constraint { constraint, .. }) => {
+        Err(BytesParserError::Constraint { constraint, .. }) => {
             Said::Constraint(constraint_text(constraint))
         }
         Err(other) => panic!("{other:?} is no refusal of the suite"),

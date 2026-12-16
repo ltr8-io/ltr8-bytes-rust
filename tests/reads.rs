@@ -1,11 +1,11 @@
 //! What the suite cannot hold: octets that are no UTF-8, a range of a larger text, and the
 //! writer's answer for every length of octets.
 
-use ltr8_bytes::{BytesError, Encoding, Reason};
+use ltr8_bytes::{BytesParserError, Encoding, Reason};
 
 fn refusal(encoding: Encoding, text: &[u8]) -> (Reason, Option<usize>) {
     match encoding.parse(text) {
-        Err(BytesError::Syntax { reason, index, .. }) => (reason, index),
+        Err(BytesParserError::Syntax { reason, index, .. }) => (reason, index),
         other => panic!("{text:?}: {other:?}"),
     }
 }

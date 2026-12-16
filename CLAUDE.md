@@ -183,9 +183,9 @@ Each is easy to break silently; the test that holds it is named.
   (`two_parsers_are_equal_when_made_of_the_same_options`), and `BytesParser::new` and the builder
   are `const`, so that a parser with options is a `static`
   (`a_parser_and_a_builder_can_be_constants`).
-- **`Encoding`, `Reason`, `Constraint` and `BytesError` are `#[non_exhaustive]`**, and so are the
-  two variants of `BytesError`, which a `compile_fail` doctest on the type holds: a program cannot
-  make one. `BuildError`'s field is private, held by a `compile_fail` doctest
+- **`Encoding`, `Reason`, `Constraint` and `BytesParserError` are `#[non_exhaustive]`**, and so are
+  the two variants of `BytesParserError`, which a `compile_fail` doctest on the type holds: a
+  program cannot make one. `BuildError`'s field is private, held by a `compile_fail` doctest
   (`the_errors_and_their_enums_may_gain_a_member`).
 - **`Encoding::ALL` is a slice**, so that an encoding added later changes no type
   (`the_encodings_are_the_four_of_the_rfc_in_its_order`).

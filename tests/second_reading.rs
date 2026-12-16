@@ -7,7 +7,7 @@
 
 mod random;
 
-use ltr8_bytes::{BytesError, BytesParser, Constraint, Encoding, Reason};
+use ltr8_bytes::{BytesParser, BytesParserError, Constraint, Encoding, Reason};
 use random::Random;
 
 /// What the second reading says of a text.
@@ -128,9 +128,9 @@ fn second_write(encoding: Encoding, octets: &[u8]) -> String {
 /// The library's answer to a text through each read it has, which must all agree.
 fn library(encoding: Encoding, text: &str) -> Expected {
     let answer = encoding.parse(text);
-    let said = |answer: &Result<Vec<u8>, BytesError>| match answer {
+    let said = |answer: &Result<Vec<u8>, BytesParserError>| match answer {
         Ok(octets) => Expected::Octets(octets.clone()),
-        Err(BytesError::Syntax { reason, index, .. }) => Expected::Refused(*reason, *index),
+        Err(BytesParserError::Syntax { reason, index, .. }) => Expected::Refused(*reason, *index),
         Err(other) => panic!("{other:?} refuses a text with no option"),
     };
     let expected = said(&answer);
@@ -313,7 +313,7 @@ fn the_options_judge_the_size_as_a_second_formula_does() {
             };
             match (parser.parse(&text), expected) {
                 (
-                    Err(BytesError::Constraint {
+                    Err(BytesParserError::Constraint {
                         constraint,
                         count: said,
                         ..
@@ -322,7 +322,7 @@ fn the_options_judge_the_size_as_a_second_formula_does() {
                 ) => {
                     assert_eq!((constraint, said), (want, count), "{text:?}");
                 }
-                (Err(BytesError::Syntax { .. }), None) | (Ok(_), None) => {
+                (Err(BytesParserError::Syntax { .. }), None) | (Ok(_), None) => {
                     assert_eq!(parser.violation(&vec![0; count]), None);
                 }
                 (other, want) => panic!("{text:?} {min} {max} {c}: {other:?}, wanted {want:?}"),

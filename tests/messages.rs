@@ -4,7 +4,7 @@
 
 use core::error::Error;
 
-use ltr8_bytes::{BytesError, BytesParser, Encoding};
+use ltr8_bytes::{BytesParser, BytesParserError, Encoding};
 
 /// Each refusal of the syntax, by the text refused: its message, and its `Debug`.
 #[test]
@@ -87,19 +87,19 @@ fn a_refusal_of_an_option_names_the_option_and_the_number() {
             parser(Some(4), None, None),
             "TWE=",
             "2 octets are fewer than min_length",
-            "Constraint { constraint: MinLength, count: 2 }",
+            "Constraint { constraint: MinLength, count: 2, bound: Some(4) }",
         ),
         (
             parser(None, Some(1), None),
             "TWE=",
             "2 octets are more than max_length",
-            "Constraint { constraint: MaxLength, count: 2 }",
+            "Constraint { constraint: MaxLength, count: 2, bound: Some(1) }",
         ),
         (
             parser(None, None, Some(3)),
             "TWE=",
             "2 octets are not the length",
-            "Constraint { constraint: Length, count: 2 }",
+            "Constraint { constraint: Length, count: 2, bound: Some(3) }",
         ),
     ];
     for (parser, text, message, debug) in cases {
@@ -203,8 +203,8 @@ fn a_refusal_holds_nothing_of_the_text_on_every_path() {
                     continue;
                 };
                 match refusal {
-                    BytesError::Syntax { .. } => syntax += 1,
-                    BytesError::Constraint { .. } => constraint += 1,
+                    BytesParserError::Syntax { .. } => syntax += 1,
+                    BytesParserError::Constraint { .. } => constraint += 1,
                     _ => panic!("{refusal:?}"),
                 }
                 assert!(refusal.source().is_none(), "{text:?}");
