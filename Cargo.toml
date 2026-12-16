@@ -8,6 +8,7 @@ rust-version = "1.85"
 description = "Base encodings (RFC 4648) for Rust: read and write base64, base64url, base32 and base16"
 license = "Apache-2.0"
 authors = ["David Ryan <oobles@users.noreply.github.com>"]
+homepage = "https://ltr8.io/bytes/rust/"
 repository = "https://github.com/ltr8-io/ltr8-bytes-rust"
 readme = "README.md"
 keywords = ["base64", "base32", "base16", "rfc4648", "encoding"]
