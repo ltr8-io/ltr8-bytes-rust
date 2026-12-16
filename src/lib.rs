@@ -3,7 +3,7 @@
 //! - [`Encoding`] is one of the four, and reads and writes: [`Encoding::parse`],
 //!   [`Encoding::is_valid`] and [`Encoding::text`].
 //! - [`BytesParser`] reads one encoding and limits the octets a text may hold.
-//! - [`BytesError`] says why a text is refused, and where.
+//! - [`BytesParserError`] says why a text is refused, and where.
 //!
 //! The octets are a `Vec<u8>` and a `&[u8]`, and the text is anything that gives its bytes. The
 //! library reads and writes each encoding itself. Its one dependency is ltr8-unicode-units, which
@@ -16,7 +16,7 @@
 //! assert_eq!(octets, b"foob");
 //! assert_eq!(Encoding::Base32.text(&octets), "MZXW6YQ=");
 //! assert_eq!(Encoding::Base16.text(&octets), "666f6f62");
-//! # Ok::<(), ltr8_bytes::BytesError>(())
+//! # Ok::<(), ltr8_bytes::BytesParserError>(())
 //! ```
 
 #![no_std]
@@ -34,7 +34,7 @@ mod read;
 mod write;
 
 pub use encoding::Encoding;
-pub use error::{BuildError, BytesError, Constraint, Reason};
+pub use error::{BuildError, BytesParserError, Constraint, Reason};
 pub use parser::{BytesParser, BytesParserBuilder};
 
 /// Runs the examples of the README as tests.

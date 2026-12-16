@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::Encoding;
-use crate::error::{BuildError, BytesError, Constraint};
+use crate::error::{BuildError, BytesParserError, Constraint};
 use crate::read::{Filled, code_points, read};
 
 /// 16 MiB, the most octets that a read admits where no option says otherwise.
@@ -90,7 +90,7 @@ impl BytesParser {
     ///
     /// The text holds a number of octets that the options refuse, or it is not of the encoding.
     /// The options are judged first.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Vec<u8>, BytesError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Vec<u8>, BytesParserError> {
         let text = text.as_ref();
         let count = self.judge_text(text)?;
         let mut octets = Filled::default();
@@ -113,7 +113,7 @@ impl BytesParser {
     #[must_use]
     pub fn violation(&self, octets: &[u8]) -> Option<Constraint> {
         match self.judge(octets.len()) {
-            Err(BytesError::Constraint { constraint, .. }) => Some(constraint),
+            Err(BytesParserError::Constraint { constraint, .. }) => Some(constraint),
             _ => None,
         }
     }
@@ -123,7 +123,7 @@ impl BytesParser {
     /// not read, and the number answered is the greatest it can be: no text of the encoding has
     /// fewer.
     /// Any other is counted, so that the number of a refusal is exact.
-    fn judge_text(&self, text: &[u8]) -> Result<usize, BytesError> {
+    fn judge_text(&self, text: &[u8]) -> Result<usize, BytesParserError> {
         let tail = tail(text);
         let padded = padding(self.encoding, tail);
         let most = octets_of(self.encoding, text.len(), tail);
@@ -139,22 +139,26 @@ impl BytesParser {
 
     /// Judges a number of octets by the options. Every number is compared as a `u64`, which a
     /// `usize` and the limits both fit.
-    fn judge(&self, count: usize) -> Result<(), BytesError> {
+    fn judge(&self, count: usize) -> Result<(), BytesParserError> {
         let n = count as u64;
         let max = match (self.max_length, self.length) {
             (None, None) => Some(DEFAULT_MAX),
             (max, _) => max.map(|max| max as u64),
         };
-        let constraint = if self.min_length.is_some_and(|min| n < min as u64) {
-            Constraint::MinLength
+        let (constraint, bound) = if self.min_length.is_some_and(|min| n < min as u64) {
+            (Constraint::MinLength, self.min_length)
         } else if max.is_some_and(|max| n > max) {
-            Constraint::MaxLength
+            (Constraint::MaxLength, max.map(|max| max as usize))
         } else if self.length.is_some_and(|length| n != length as u64) {
-            Constraint::Length
+            (Constraint::Length, self.length)
         } else {
             return Ok(());
         };
-        Err(BytesError::Constraint { constraint, count })
+        Err(BytesParserError::Constraint {
+            constraint,
+            count,
+            bound,
+        })
     }
 }
 
@@ -278,8 +282,8 @@ fn padding(encoding: Encoding, tail: &[u8]) -> usize {
         .count()
 }
 
-fn syntax((reason, index): crate::read::Fault) -> BytesError {
-    BytesError::Syntax { reason, index }
+fn syntax((reason, index): crate::read::Fault) -> BytesParserError {
+    BytesParserError::Syntax { reason, index }
 }
 
 #[cfg(test)]
@@ -392,9 +396,10 @@ mod tests {
         );
         assert_eq!(
             parser.judge_text("\u{e9}".repeat(8).as_bytes()),
-            Err(BytesError::Constraint {
+            Err(BytesParserError::Constraint {
                 constraint: Constraint::MaxLength,
-                count: 4
+                count: 4,
+                bound: Some(3)
             })
         );
     }
@@ -452,7 +457,7 @@ mod tests {
             );
             let (refused, counts) = counted::during(|| parser.parse(over));
             assert!(
-                matches!(refused, Err(BytesError::Constraint { .. })),
+                matches!(refused, Err(BytesParserError::Constraint { .. })),
                 "{encoding:?}"
             );
             assert_eq!(counts, 1, "{encoding:?}");

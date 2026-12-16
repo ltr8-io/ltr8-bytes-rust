@@ -1,6 +1,6 @@
 //! The options: which make a parser, how they are judged, and what a parser is.
 
-use ltr8_bytes::{BytesError, BytesParser, BytesParserBuilder, Constraint, Encoding};
+use ltr8_bytes::{BytesParser, BytesParserBuilder, BytesParserError, Constraint, Encoding};
 
 const MIB: usize = 1024 * 1024;
 
@@ -155,7 +155,7 @@ fn the_first_option_that_is_broken_is_named() {
 #[test]
 fn the_options_are_judged_before_the_form_from_the_size() {
     let refused = |parser: &BytesParser, text: &str| match parser.parse(text) {
-        Err(BytesError::Constraint {
+        Err(BytesParserError::Constraint {
             constraint, count, ..
         }) => Some((constraint, count)),
         _ => None,
@@ -167,7 +167,10 @@ fn the_options_are_judged_before_the_form_from_the_size() {
     assert_eq!(refused(&two, "TWE="), None);
     // `TW$=` is of 3 characters and counts 2: refused for its `$`, and for its length at 3.
     assert_eq!(refused(&two, "TW$="), None);
-    assert!(matches!(two.parse("TW$="), Err(BytesError::Syntax { .. })));
+    assert!(matches!(
+        two.parse("TW$="),
+        Err(BytesParserError::Syntax { .. })
+    ));
     let three = BytesParser::builder(Encoding::Base64)
         .length(3)
         .build()
@@ -208,7 +211,7 @@ fn the_options_are_judged_before_the_form_from_the_size() {
         "A\u{1F600}\u{1F600}AAAAA",
     ] {
         assert!(
-            matches!(six.parse(text), Err(BytesError::Syntax { .. })),
+            matches!(six.parse(text), Err(BytesParserError::Syntax { .. })),
             "{text}"
         );
     }
@@ -242,7 +245,7 @@ fn a_limit_counts_code_points_and_not_bytes() {
             ] {
                 let text = one.repeat(n);
                 let refused = match parser.parse(&text) {
-                    Err(BytesError::Constraint {
+                    Err(BytesParserError::Constraint {
                         constraint, count, ..
                     }) => Some((constraint, count)),
                     _ => None,
@@ -261,7 +264,7 @@ fn a_limit_counts_code_points_and_not_bytes() {
         for (n, over) in [(3usize, true), (4, false), (5, false), (7, true), (8, true)] {
             let refused = matches!(
                 exact.parse(&one.repeat(n)),
-                Err(BytesError::Constraint { .. })
+                Err(BytesParserError::Constraint { .. })
             );
             assert_eq!(refused, over, "{one:02X?} x {n}");
         }

@@ -44,17 +44,17 @@ pub enum Constraint {
 /// cannot make one:
 ///
 /// ```compile_fail,E0639
-/// use ltr8_bytes::{BytesError, Reason};
-/// let _ = BytesError::Syntax { reason: Reason::Length, index: None };
+/// use ltr8_bytes::{BytesParserError, Reason};
+/// let _ = BytesParserError::Syntax { reason: Reason::Length, index: None };
 /// ```
 ///
 /// ```compile_fail,E0639
-/// use ltr8_bytes::{BytesError, Constraint};
-/// let _ = BytesError::Constraint { constraint: Constraint::Length, count: 0 };
+/// use ltr8_bytes::{BytesParserError, Constraint};
+/// let _ = BytesParserError::Constraint { constraint: Constraint::Length, count: 0, bound: None };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum BytesError {
+pub enum BytesParserError {
     /// The text is not of the encoding.
     #[non_exhaustive]
     Syntax {
@@ -73,10 +73,13 @@ pub enum BytesError {
         /// settle the options, its code points: what the options judge before any character is
         /// read.
         count: usize,
+        /// The figure the number of octets was held to: `min_length`, `max_length` or `length`.
+        /// It is the option's figure, and nothing of the text.
+        bound: Option<usize>,
     },
 }
 
-impl fmt::Display for BytesError {
+impl fmt::Display for BytesParserError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax { reason, index } => match (reason, index) {
@@ -90,7 +93,9 @@ impl fmt::Display for BytesError {
                 }
                 (_, None) => f.write_str("the text is not of the encoding"),
             },
-            Self::Constraint { constraint, count } => match constraint {
+            Self::Constraint {
+                constraint, count, ..
+            } => match constraint {
                 Constraint::MinLength => write!(f, "{count} octets are fewer than min_length"),
                 Constraint::MaxLength => write!(f, "{count} octets are more than max_length"),
                 Constraint::Length => write!(f, "{count} octets are not the length"),
@@ -99,7 +104,7 @@ impl fmt::Display for BytesError {
     }
 }
 
-impl Error for BytesError {}
+impl Error for BytesParserError {}
 
 /// Options that make no parser. Its message says why.
 ///

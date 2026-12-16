@@ -16,7 +16,7 @@ Nothing is released yet.
 ## Use
 
 ```rust
-use ltr8_bytes::{BytesError, BytesParser, Constraint, Encoding, Reason};
+use ltr8_bytes::{BytesParserError, BytesParser, Constraint, Encoding, Reason};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The octets are a `Vec<u8>`, and a text is a `str` or any bytes.
@@ -32,11 +32,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A text refused says why, and where in bytes.
     assert!(matches!(
         Encoding::Base64.parse("Zm9v YmFy"),
-        Err(BytesError::Syntax { reason: Reason::Length, index: None, .. })
+        Err(BytesParserError::Syntax { reason: Reason::Length, index: None, .. })
     ));
     assert!(matches!(
         Encoding::Base64.parse("Zm9 YmFy"),
-        Err(BytesError::Syntax { reason: Reason::Character, index: Some(3), .. })
+        Err(BytesParserError::Syntax { reason: Reason::Character, index: Some(3), .. })
     ));
 
     // A parser with a length: a key of 16 octets, in a `static` if the program likes.
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(KEY.parse("AAECAwQFBgcICQoLDA0ODw==").is_ok());
     assert!(matches!(
         KEY.parse("AAECAwQFBgcICQoLDA0="),
-        Err(BytesError::Constraint { constraint: Constraint::Length, count: 14, .. })
+        Err(BytesParserError::Constraint { constraint: Constraint::Length, count: 14, .. })
     ));
     assert!(!KEY.is_valid("AAECAwQFBgcICQoLDA0="));
     Ok(())
@@ -63,14 +63,14 @@ itself.
 | Name | What it does |
 |---|---|
 | `Encoding` | One of `Base64`, `Base64Url`, `Base32` and `Base16`; `Encoding::ALL`, a slice, has them in the RFC's order |
-| `Encoding::parse(text)` | Reads a text to its octets, or refuses it with a `BytesError` |
+| `Encoding::parse(text)` | Reads a text to its octets, or refuses it with a `BytesParserError` |
 | `Encoding::is_valid(text)` | Whether `parse` reads it, and makes no octets |
 | `Encoding::text(octets)` | The text of octets, padded |
 | `BytesParser::new(encoding)` | The parser with no option set, which `Encoding::parse` reads with |
 | `BytesParser::builder(encoding)` | Begins a parser with options: `length(n)`, `min_length(n)`, `max_length(n)`, then `build()` |
 | `BytesParser::parse(text)`, `is_valid(text)` | The same two reads, under the options |
 | `BytesParser::violation(octets)` | The `Constraint` that a number of octets breaks, or `None` |
-| `BytesError` | `Syntax { reason, index }` or `Constraint { constraint, count }` |
+| `BytesParserError` | The base of every refusal of a parse: `Syntax { reason, index }` or `Constraint { constraint, count, bound }` |
 | `Reason` | `Length`, `Character`, `Padding`, `Trailing` |
 | `Constraint` | `MinLength`, `MaxLength`, `Length` |
 | `BuildError` | Options that make no parser, with a message that says why |
@@ -123,7 +123,7 @@ A text is judged in this order, and refused for the first thing wrong:
 Base32 gives no `Trailing`, and base16 only `Length` and `Character`. The reason and the index name
 the same place in every port of the project, and here the index counts bytes, where another port's
 may count another unit. The message is this port's own and holds nothing of the text,
-so a `BytesError` is safe to log.
+so a `BytesParserError` is safe to log.
 
 ## The limits
 
@@ -148,7 +148,7 @@ fn main() -> Result<(), ltr8_bytes::BuildError> {
     let small = BytesParser::builder(Encoding::Base64).max_length(2).build()?;
     assert!(matches!(
         small.parse("TWFu"),
-        Err(ltr8_bytes::BytesError::Constraint { constraint: Constraint::MaxLength, count: 3, .. })
+        Err(ltr8_bytes::BytesParserError::Constraint { constraint: Constraint::MaxLength, count: 3, .. })
     ));
     Ok(())
 }
@@ -161,9 +161,9 @@ For any other it decides alone whether the options or the form refuse it. A text
 n/4 code points at least and n at most, so a text that the options admit at both is judged from its
 length and its last six bytes, and is not read for them. A text that an option refuses, or that
 falls between, is counted once, which reads it, since the refusal states the number. A
-`BytesError::Constraint` names the option
+`BytesParserError::Constraint` names the option
 broken, the first of `MinLength`, `MaxLength` and `Length`, and the number counted. A malformed
-text is a `BytesError::Syntax`, and the two are told apart by the variant.
+text is a `BytesParserError::Syntax`, and the two are told apart by the variant.
 
 Options that admit nothing make no parser, and `build` says why in a `BuildError`: an option above
 128 MiB, a `min_length` above the `max_length` set or by default, and a `length` outside them. A

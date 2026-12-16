@@ -7,7 +7,7 @@ use std::error::Error;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use ltr8_bytes::{
-    BuildError, BytesError, BytesParser, BytesParserBuilder, Constraint, Encoding, Reason,
+    BuildError, BytesParser, BytesParserBuilder, BytesParserError, Constraint, Encoding, Reason,
 };
 
 fn send_sync_unwind_safe<T: Send + Sync + UnwindSafe + RefUnwindSafe + std::fmt::Debug>() {}
@@ -17,7 +17,7 @@ fn the_types_are_send_sync_unwind_safe_and_debug() {
     send_sync_unwind_safe::<Encoding>();
     send_sync_unwind_safe::<BytesParser>();
     send_sync_unwind_safe::<BytesParserBuilder>();
-    send_sync_unwind_safe::<BytesError>();
+    send_sync_unwind_safe::<BytesParserError>();
     send_sync_unwind_safe::<BuildError>();
     send_sync_unwind_safe::<Reason>();
     send_sync_unwind_safe::<Constraint>();
@@ -31,7 +31,7 @@ fn every_public_type_is_copy_eq_and_hash() {
     copy_eq_hash::<Encoding>();
     copy_eq_hash::<BytesParser>();
     copy_eq_hash::<BytesParserBuilder>();
-    copy_eq_hash::<BytesError>();
+    copy_eq_hash::<BytesParserError>();
     copy_eq_hash::<BuildError>();
     copy_eq_hash::<Reason>();
     copy_eq_hash::<Constraint>();
@@ -77,7 +77,7 @@ fn the_encodings_are_the_four_of_the_rfc_in_its_order() {
 }
 
 /// The enums may gain a member, so that a `match` has an arm for the rest, and a refusal's
-/// variants cannot be made by a program: a `compile_fail` doctest on `BytesError` holds that.
+/// variants cannot be made by a program: a `compile_fail` doctest on `BytesParserError` holds that.
 #[test]
 fn the_errors_and_their_enums_may_gain_a_member() {
     let reason = |reason: Reason| match reason {
