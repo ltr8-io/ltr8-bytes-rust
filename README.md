@@ -16,7 +16,7 @@ Nothing is released yet.
 ## Use
 
 ```rust
-use ltr8_bytes::{BytesParserError, BytesParser, Constraint, Encoding, Reason};
+use ltr8_bytes::{BytesParser, BytesParserError, Constraint, Encoding, Reason};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The octets are a `Vec<u8>`, and a text is a `str` or any bytes.
@@ -148,7 +148,11 @@ fn main() -> Result<(), ltr8_bytes::BuildError> {
     let small = BytesParser::builder(Encoding::Base64).max_length(2).build()?;
     assert!(matches!(
         small.parse("TWFu"),
-        Err(ltr8_bytes::BytesParserError::Constraint { constraint: Constraint::MaxLength, count: 3, .. })
+        Err(ltr8_bytes::BytesParserError::Constraint {
+            constraint: Constraint::MaxLength,
+            count: 3,
+            ..
+        })
     ));
     Ok(())
 }
