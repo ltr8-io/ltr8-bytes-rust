@@ -1,8 +1,6 @@
 [package]
 name = "ltr8-bytes"
-# No version is agreed, and nothing is published. The owner sets both.
-version = "0.0.0"
-publish = false
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Base encodings (RFC 4648) for Rust: read and write base64, base64url, base32 and base16"

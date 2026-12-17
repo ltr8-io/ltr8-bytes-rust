@@ -11,7 +11,18 @@ It is the Rust port of the ltr8-bytes project, one library in several languages,
 [ltr8-io/ltr8-bytes](https://github.com/ltr8-io/ltr8-bytes). The documentation of the ltr8 libraries
 is published at https://ltr8.io.
 
-Nothing is released yet.
+## Install
+
+```sh
+cargo add ltr8-bytes
+```
+
+Or in `Cargo.toml`:
+
+```toml
+[dependencies]
+ltr8-bytes = "1.0"
+```
 
 ## Use
 
@@ -213,9 +224,9 @@ size says before it scans, so the `Vec` it answers has exactly that capacity.
 
 - Rust 1.85 or later, edition 2024.
 - The library needs `alloc` and not the standard library, and builds for `thumbv7m-none-eabi`.
-  ltr8-unicode-units 1.0 declares `extern crate alloc` unconditionally, so a `no_std` program that
-  uses this library needs a global allocator through it as well. Its one dependency is
-  ltr8-unicode-units 1.0.
+  ltr8-unicode-units 1.0, with its default `alloc` feature, which this crate keeps, declares
+  `extern crate alloc`, so a `no_std` program that uses this library needs a global allocator
+  through it as well. Its one dependency is ltr8-unicode-units 1.0.
 
 ## Building
 
@@ -258,4 +269,4 @@ hub's documents and its conformance suite, and from RFC 4648.
 
 Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](https://github.com/ltr8-io/ltr8-bytes-rust/blob/main/LICENSE).
