@@ -224,9 +224,9 @@ size says before it scans, so the `Vec` it answers has exactly that capacity.
 
 - Rust 1.85 or later, edition 2024.
 - The library needs `alloc` and not the standard library, and builds for `thumbv7m-none-eabi`.
-  ltr8-unicode-units 1.0 declares `extern crate alloc` unconditionally, so a `no_std` program that
-  uses this library needs a global allocator through it as well. Its one dependency is
-  ltr8-unicode-units 1.0.
+  ltr8-unicode-units 1.0, with its default `alloc` feature, which this crate keeps, declares
+  `extern crate alloc`, so a `no_std` program that uses this library needs a global allocator
+  through it as well. Its one dependency is ltr8-unicode-units 1.0.
 
 ## Building
 

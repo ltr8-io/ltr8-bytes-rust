@@ -129,5 +129,24 @@ fn the_library_depends_on_ltr8_unicode_units_alone() {
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .collect();
     assert_eq!(dependencies, ["ltr8-unicode-units = \"1.0\""]);
-    assert!(!manifest.contains("publish = false"));
+    // The manifest's version is the one the newest heading of the changelog gives.
+    let version = |line: &str| line.split('"').nth(1).map(str::to_owned);
+    let manifest_version = manifest
+        .lines()
+        .find(|line| line.starts_with("version = \""))
+        .and_then(version)
+        .expect("a version");
+    let changelog_version = include_str!("../CHANGELOG.md")
+        .lines()
+        .find_map(|line| {
+            let (number, _) = line.strip_prefix("## ")?.split_once(" - ")?;
+            let parts: Vec<&str> = number.split('.').collect();
+            let numeric = parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+            numeric.then(|| number.to_owned())
+        })
+        .expect("a heading of a version");
+    assert_eq!(manifest_version, changelog_version);
 }
