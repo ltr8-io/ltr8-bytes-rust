@@ -129,5 +129,5 @@ fn the_library_depends_on_ltr8_unicode_units_alone() {
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .collect();
     assert_eq!(dependencies, ["ltr8-unicode-units = \"1.0\""]);
-    assert!(manifest.contains("publish = false") && manifest.contains("version = \"0.0.0\""));
+    assert!(!manifest.contains("publish = false"));
 }

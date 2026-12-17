@@ -3,7 +3,7 @@
 What each version of `ltr8-bytes` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.0.0 - 2026-12-17
 
 The first release. It reads and writes the base encodings of RFC 4648: base64, base64url, base32
 and base16. The octets are a `Vec<u8>` answered and a `&[u8]` taken, and a text is a `str` or any
