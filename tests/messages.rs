@@ -4,7 +4,7 @@
 
 use core::error::Error;
 
-use ltr8_bytes::{BytesParser, BytesParserError, Encoding};
+use ltr8_bytes::{BytesFormat, BytesParserError, Encoding};
 
 /// Each refusal of the syntax, by the text refused: its message, and its `Debug`.
 #[test]
@@ -60,7 +60,7 @@ fn a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text() {
         ),
     ];
     for (encoding, text, message, debug) in cases {
-        let refusal = encoding.parse(text).expect_err(text);
+        let refusal = BytesFormat::new(encoding).read(text).expect_err(text);
         assert_eq!(refusal.to_string(), message, "{text:?}");
         assert_eq!(format!("{refusal:?}"), debug, "{text:?}");
     }
@@ -69,8 +69,8 @@ fn a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text() {
 /// A refusal of an option says which, and the number of octets counted. It holds no text.
 #[test]
 fn a_refusal_of_an_option_names_the_option_and_the_number() {
-    let parser = |min, max, length| {
-        let mut builder = BytesParser::builder(Encoding::Base64);
+    let format = |min, max, length| {
+        let mut builder = BytesFormat::builder().encoding(Encoding::Base64);
         if let Some(min) = min {
             builder = builder.min_length(min);
         }
@@ -84,35 +84,39 @@ fn a_refusal_of_an_option_names_the_option_and_the_number() {
     };
     let cases = [
         (
-            parser(Some(4), None, None),
+            format(Some(4), None, None),
             "TWE=",
-            "2 octets are fewer than min_length",
-            "Constraint { constraint: MinLength, count: 2, bound: Some(4) }",
+            "2 octets are fewer than min_length, 4",
+            "Length { constraint: MinLength, count: 2, bound: 4 }",
         ),
         (
-            parser(None, Some(1), None),
+            format(None, Some(1), None),
             "TWE=",
-            "2 octets are more than max_length",
-            "Constraint { constraint: MaxLength, count: 2, bound: Some(1) }",
+            "2 octets are more than max_length, 1",
+            "Length { constraint: MaxLength, count: 2, bound: 1 }",
         ),
         (
-            parser(None, None, Some(3)),
+            format(None, None, Some(3)),
             "TWE=",
-            "2 octets are not the length",
-            "Constraint { constraint: Length, count: 2, bound: Some(3) }",
+            "2 octets are not the length, 3",
+            "Length { constraint: Length, count: 2, bound: 3 }",
         ),
     ];
-    for (parser, text, message, debug) in cases {
-        let refusal = parser.parse(text).expect_err(text);
+    for (format, text, message, debug) in cases {
+        let refusal = format.read(text).expect_err(text);
         assert_eq!(refusal.to_string(), message);
         assert_eq!(format!("{refusal:?}"), debug);
+        // A write of the octets is refused with the same error, and the same message.
+        let octets = BytesFormat::STANDARD.read(text).unwrap();
+        assert_eq!(format.write(&mut String::new(), &octets), Err(refusal));
     }
 }
 
-/// Options that make no parser say why, whole, and a parser shows its options.
+/// Options that make no format say why, whole, and a format shows its options.
 #[test]
-fn a_build_refusal_says_why_and_a_parser_shows_its_options() {
-    let refusal = BytesParser::builder(Encoding::Base16)
+fn a_build_refusal_says_why_and_a_format_shows_its_options() {
+    let refusal = BytesFormat::builder()
+        .encoding(Encoding::Base16)
         .min_length(2)
         .max_length(1)
         .build()
@@ -122,18 +126,42 @@ fn a_build_refusal_says_why_and_a_parser_shows_its_options() {
         format!("{refusal:?}"),
         "BuildError(\"min_length is above max_length\")"
     );
-    let parser = BytesParser::builder(Encoding::Base16)
+    for (encoding, name) in [(Encoding::Base32, "base32"), (Encoding::Base16, "base16")] {
+        let with = |allow| {
+            BytesFormat::builder()
+                .encoding(encoding)
+                .allow_missing_padding(allow)
+                .build()
+        };
+        assert_eq!(
+            with(true).unwrap_err().to_string(),
+            format!(
+                "allow_missing_padding is an option of base64 and base64url, and {name} does not \
+                 take it"
+            )
+        );
+        assert_eq!(with(false), Ok(BytesFormat::new(encoding)));
+    }
+    let format = BytesFormat::builder()
+        .encoding(Encoding::Base16)
         .min_length(2)
         .length(3)
         .build()
         .unwrap();
     assert_eq!(
-        format!("{parser:?}"),
-        "BytesParser { encoding: Base16, length: Some(3), min_length: Some(2), max_length: None }"
+        format!("{format:?}"),
+        "BytesFormat { encoding: Base16, length: Some(3), min_length: 2, max_length: 134217728, \
+         allow_missing_padding: false }"
     );
     assert_eq!(
-        format!("{:?}", BytesParser::builder(Encoding::Base32).max_length(7)),
-        "BytesParserBuilder { parser: BytesParser { encoding: Base32, length: None, min_length: None, max_length: Some(7) } }"
+        format!(
+            "{:?}",
+            BytesFormat::builder()
+                .encoding(Encoding::Base32)
+                .max_length(7)
+        ),
+        "BytesFormatBuilder { encoding: Base32, length: None, min_length: None, max_length: Some(7), \
+         allow_missing_padding: false }"
     );
     assert_eq!(
         format!("{:?}", Encoding::ALL),
@@ -142,7 +170,7 @@ fn a_build_refusal_says_why_and_a_parser_shows_its_options() {
 }
 
 /// A refusal holds nothing of the text: texts made of a key and one fault, of every reason, in
-/// every encoding, with octets that are no UTF-8 among the faults, each read plain and by a parser
+/// every encoding, with octets that are no UTF-8 among the faults, each read plain and by a format
 /// of each option. No run of three bytes of the text, and no single fault, is in the message or the
 /// `Debug`, and no refusal has a source.
 #[test]
@@ -180,31 +208,38 @@ fn a_refusal_holds_nothing_of_the_text_on_every_path() {
             texts.push([key, fault, key].concat());
             texts.push([&key[..3], fault, &key[3..]].concat());
         }
-        let parsers = [
-            BytesParser::new(encoding),
-            BytesParser::builder(encoding).length(1).build().unwrap(),
-            BytesParser::builder(encoding)
+        let formats = [
+            BytesFormat::new(encoding),
+            BytesFormat::builder()
+                .encoding(encoding)
+                .length(1)
+                .build()
+                .unwrap(),
+            BytesFormat::builder()
+                .encoding(encoding)
                 .min_length(1000)
                 .build()
                 .unwrap(),
-            BytesParser::builder(encoding)
+            BytesFormat::builder()
+                .encoding(encoding)
                 .max_length(1)
                 .build()
                 .unwrap(),
-            BytesParser::builder(encoding)
+            BytesFormat::builder()
+                .encoding(encoding)
                 .min_length(1)
                 .max_length(100_000)
                 .build()
                 .unwrap(),
         ];
         for text in &texts {
-            for parser in &parsers {
-                let Err(refusal) = parser.parse(text.as_slice()) else {
+            for format in &formats {
+                let Err(refusal) = format.read(text.as_slice()) else {
                     continue;
                 };
                 match refusal {
                     BytesParserError::Syntax { .. } => syntax += 1,
-                    BytesParserError::Constraint { .. } => constraint += 1,
+                    BytesParserError::Length { .. } => constraint += 1,
                     _ => panic!("{refusal:?}"),
                 }
                 assert!(refusal.source().is_none(), "{text:?}");

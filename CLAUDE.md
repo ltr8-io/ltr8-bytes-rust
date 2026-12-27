@@ -3,8 +3,9 @@
 A Rust library that reads and writes base64, base64url, base32 and base16, strictly.
 
 `src/read.rs` reads a text, `src/write.rs` writes octets, and `src/encoding.rs` holds `Encoding`.
-`src/parser.rs` holds the parser, its options and the judging of a size, `src/error.rs` the
-refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
+`src/format.rs` holds the format, its builder, its reads and writes and the judging of a size,
+`src/sink.rs` the sealed trait a write appends through, `src/error.rs` the refusals, and
+`src/lib.rs` the exports. `examples/measure.rs` measures time and memory.
 
 `README.md` is the account a consumer reads.
 
@@ -149,25 +150,47 @@ Each is easy to break silently; the test that holds it is named.
   `choice-length-limit`). A limit counts code points and not bytes, at the limit and either side,
   for each width and each subpart (`a_limit_counts_code_points_and_not_bytes`).
 - **A text that the options admit is not read for them**: `octets_of` is given the length and the
-  last six bytes and no more, and asserts it, and `judge_text` counts a text only where the options
-  do not admit it at both the fewest code points its bytes can hold and the most, which then states
-  the number a refusal gives
-  (`a_text_is_judged_as_its_code_points_are_and_counted_only_where_that_matters`,
+  last six bytes and no more, and asserts it, and `judged` reads a text that the options admit at
+  the octets its bytes would hold at once, and counts its code points only where it refuses it, or
+  where the options refuse that number, so that a refusal states the number of the code points; its
+  answer is that of counting first (`a_text_is_judged_as_if_its_code_points_were_counted_first`,
   `the_size_is_judged_from_the_length_and_the_last_bytes_alone`,
-  `more_than_the_last_bytes_are_refused`, unit tests of `src/parser.rs`). A text past a limit is
+  `more_than_the_last_bytes_are_refused`, unit tests of `src/format.rs`). A text past a limit is
   counted, and its cost, 0.31 ns a byte, is in the README: `examples/measure.rs` with `size-zero`.
-- **An accepted text is not counted in code points**: it is ASCII, so `read` scans it first and
-  counts only a refused text, and `is_valid` judges the options from the size alone. A counter of
-  the thread under `cfg(test)`, which every count goes through, holds both
-  (`an_accepted_text_is_not_counted_and_is_valid_counts_no_text_for_a_limit`,
-  `reading_before_counting_gives_the_verdict_of_counting_first`, unit tests of `src/parser.rs`).
+- **An accepted text is not counted in code points**: it is ASCII, so every read scans it first and
+  counts only a refused text, and `is_valid` and the `try_` forms judge the options from the size
+  alone. A counter of the thread under `cfg(test)`, which every count goes through, holds both
+  (`an_accepted_text_is_not_counted_and_a_quiet_read_counts_no_text_for_a_limit`,
+  `reading_before_counting_gives_the_verdict_of_counting_first`, unit tests of `src/format.rs`).
+- **Every read of a format agrees**: `read`, `try_read`, `read_into`, `try_read_into`, `read_str`,
+  `try_read_str`, `read_value`, `try_read_value` and `is_valid` read the same texts and refuse each
+  with the same error, a refused `read_into` appends nothing, and `read_str` answers the caller's
+  own text (`ask` in `tests/hub/main.rs`, over the suite;
+  `every_read_of_a_text_answers_alike_and_write_str_goes_with_read_str`,
+  `the_text_as_given_is_borrowed_from_the_caller`, `a_read_into_octets_appends_or_leaves_them`).
+- **A write is held to the options of length as a read is**: what a format writes it reads back to
+  the same octets, octets its options refuse it refuses to write with the error the read of their
+  text gives, and a refused write appends nothing, into a `String` and a `Vec<u8>` alike
+  (`what_a_format_writes_it_reads_back_and_what_it_refuses_to_read_it_refuses_to_write`, and the
+  suite, whose every accepted and every `Constraint` case is written by its format).
+  `write_str` writes the text that `read_str` reads, as given, and refuses the rest with the same
+  error (`every_read_of_a_text_answers_alike_and_write_str_goes_with_read_str`).
+- **`allow_missing_padding` reads as the hub's README, Missing padding, says**, in base64 and
+  base64url, and makes no format of base32 or base16 where it is set (the suite's
+  `missing-padding` and `choice-missing-padding`, `the_table_of_missing_padding_is_answered`,
+  `missing_padding_is_counted_as_the_padded_quantum`,
+  `a_build_refusal_says_why_and_a_format_shows_its_options`). No fault is at a `=` it adds
+  (`reading_before_counting_gives_the_verdict_of_counting_first`).
+- **A caller binds each type to one read and one write of a format**, its own type through
+  `read_value`, and makes its own error with `map_err` (`tests/tie.rs`).
 - **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read at its
   size and one more, through every read (`tests/limits.rs`, all four tests).
-- **Options that admit nothing make no parser**, with the message that says which, and options that
-  admit something do (`options_that_admit_nothing_make_no_parser`,
-  `options_that_admit_something_make_a_parser`).
+- **Options that admit nothing make no format**, with the message that says which, and options that
+  admit something do (`options_that_admit_nothing_make_no_format`,
+  `options_that_admit_something_make_a_format`).
 - **The constraint named is the first broken of `min_length`, `max_length` and `length`**, and
-  `max_length` has no default where `length` is set (`the_first_option_that_is_broken_is_named`).
+  `max_length` is 128 MiB where `length` alone is set (`the_first_option_that_is_broken_is_named`,
+  `a_length_of_128_mib_reads_that_many_and_refuses_one_more_for_max_length`).
 - **The length is counted in code points, each maximal subpart of ill-formed UTF-8 one**, whether
   the text is UTF-8 or not (`octets_that_are_no_utf8_are_counted_as_the_contract_says`,
   `the_count_of_code_points_is_table_3_7s`, and the suite's `beyond-ascii` and `no-utf8`).
@@ -194,21 +217,21 @@ Each is easy to break silently; the test that holds it is named.
 - **A refusal says what it says, and holds nothing of the text**: each message and each `Debug` is
   compared whole (`a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text`,
   `a_refusal_of_an_option_names_the_option_and_the_number`,
-  `a_build_refusal_says_why_and_a_parser_shows_its_options`).
-- **Two parsers are equal when made of the same encoding and options**
-  (`two_parsers_are_equal_when_made_of_the_same_options`), and `BytesParser::new` and the builder
-  are `const`, so that a parser with options is a `static`
-  (`a_parser_and_a_builder_can_be_constants`).
+  `a_build_refusal_says_why_and_a_format_shows_its_options`).
+- **Two formats are equal when they hold the same encoding and options in force**, and one built
+  again from its accessors is equal to it (`two_formats_are_equal_when_they_hold_the_same_options`,
+  `a_format_built_again_from_its_accessors_is_equal`), and `BytesFormat::new` and the builder are
+  `const`, so that a format with options is a `static` (`a_format_and_a_builder_can_be_constants`).
 - **`Encoding`, `Reason`, `Constraint` and `BytesParserError` are `#[non_exhaustive]`**, and so are
   the two variants of `BytesParserError`, which a `compile_fail` doctest on the type holds: a
   program cannot make one. `BuildError`'s field is private, held by a `compile_fail` doctest
   (`the_errors_and_their_enums_may_gain_a_member`).
 - **`Encoding::ALL` is a slice**, so that an encoding added later changes no type
   (`the_encodings_are_the_four_of_the_rfc_in_its_order`).
-- **Each option is a `usize`, and one past 32 bits is refused and not cut**
+- **Each option is a `u64`, and one past 32 bits is refused and not cut**
   (`an_option_past_32_bits_is_refused_and_not_cut`).
-- **Every setter, `build` and `new` are `const`**, so a `static` holds a parser that uses all three
-  options (`a_parser_and_a_builder_can_be_constants`). Every public type is `Copy`, `Eq` and
+- **Every setter, `build` and `new` are `const`**, so a `static` holds a format that uses all three
+  options (`a_format_and_a_builder_can_be_constants`). Every public type is `Copy`, `Eq` and
   `Hash` (`every_public_type_is_copy_eq_and_hash`).
 - **Every public type is `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`the_types_are_send_sync_unwind_safe_and_debug`), and a refusal has no `source`
