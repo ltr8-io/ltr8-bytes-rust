@@ -1005,6 +1005,94 @@ fn each_kind_of_case_asks_every_question() {
     );
 }
 
+/// The reader's checks of what the contract's list of comparisons does not name, each wrong in
+/// place of the port's answer, fail, and the right ones pass: a read into the caller's octets that
+/// appended where it refused, or changed what they held; a text answered that is not the caller's;
+/// a value's function called other than once for a text read, or at all for one refused; the text
+/// written read back as other octets; the index of the write of a text; a format of no option
+/// that is not the plain one; and the bound of a length by the README's rule.
+#[test]
+fn each_check_of_the_reader_fails_a_wrong_answer_in_place_of_the_ports() {
+    let wrong = |said: &Said| matches!(said, Said::Wrong(_));
+    let before = |more: &[u8]| [BEFORE.as_bytes(), more].concat();
+    let error = BytesFormat::STANDARD.read("T$Fu").unwrap_err();
+    assert_eq!(
+        into_said(Ok(()), &before(b"M")),
+        Said::Accepted("4d".into())
+    );
+    assert_eq!(into_said(Err(None), &before(b"")), Said::Invalid);
+    assert_eq!(
+        into_said(Err(Some(error)), &before(b"")),
+        said_of(Err(error))
+    );
+    assert!(wrong(&into_said(Err(Some(error)), &before(b"M"))));
+    assert!(wrong(&into_said(Err(None), &before(b"M"))));
+    assert!(wrong(&into_said(Ok(()), b"M")));
+
+    let given = String::from("TWFu");
+    assert_eq!(own_text(&given, given.as_bytes()), Said::Valid);
+    assert!(wrong(&own_text(&given.clone(), given.as_bytes())));
+
+    let calls = Cell::new(1);
+    let man = || Said::Accepted("4d616e".into());
+    assert_eq!(called(man(), &calls), man());
+    assert_eq!(calls.get(), 0);
+    assert_eq!(called(Said::Invalid, &calls), Said::Invalid);
+    for (said, times) in [
+        (man(), 0),
+        (man(), 2),
+        (Said::Invalid, 1),
+        (said_of(Err(error)), 1),
+    ] {
+        calls.set(times);
+        assert!(wrong(&called(said, &calls)), "{times}");
+    }
+
+    let mut asked = Vec::new();
+    let standard = BytesFormat::STANDARD;
+    assert_eq!(read_again(&mut asked, &standard, "TWFu", b"Man"), Ok(()));
+    assert!(read_again(&mut asked, &standard, "TWFu", b"Mao").is_err());
+    assert!(read_again(&mut asked, &standard, "TWF$", b"Man").is_err());
+
+    let refused = |index| {
+        Wanted::Refused(Refused {
+            kind: Kind::Syntax,
+            name: "CHARACTER",
+            index: Some(index),
+            count: None,
+            bound: None,
+        })
+    };
+    assert_eq!(
+        compare_write_str(&mut asked, &refused(1), &standard, "T$Fu"),
+        Ok(())
+    );
+    let found = compare_write_str(&mut asked, &refused(2), &standard, "T$Fu");
+    assert!(found.is_err_and(|found| found.contains("the index")));
+
+    assert_eq!(
+        compare_plain(&mut asked, Encoding::Base64, &standard),
+        Ok(())
+    );
+    let base32 = BytesFormat::new(Encoding::Base32);
+    assert!(compare_plain(&mut asked, Encoding::Base64, &base32).is_err());
+
+    let options = |options: Value| options.as_object().cloned().expect("options");
+    let bound = |of: Value, constraint| bound_by_rule(&options(of), constraint);
+    assert_eq!(bound(json!({}), "max_length"), Ok(DEFAULT_MAX_LENGTH));
+    assert_eq!(
+        bound(json!({ "length": 10 }), "max_length"),
+        Ok(MAX_LENGTH_BESIDE_LENGTH)
+    );
+    assert_eq!(bound(json!({ "length": 10 }), "length"), Ok(10));
+    assert_eq!(
+        bound(json!({ "max_length": 5, "length": 3 }), "max_length"),
+        Ok(5)
+    );
+    assert!(bound(json!({}), "min_length").is_err());
+    assert!(bound(json!({}), "length").is_err());
+}
+
 /// An option the reader passed over would leave a case that passes for another reason.
 #[test]
 fn a_case_of_an_option_not_known_fails() {
@@ -1276,10 +1364,7 @@ fn judge_asking(case: &Case, asked: &mut Vec<String>) -> Result<Asking, String> 
     };
     // A case of no option is asked of every format of no option, which are one value.
     if case.options.is_empty() {
-        asked.push("the plain formats".into());
-        if let Some(difference) = no_option_differs(encoding, &format) {
-            return Err(difference);
-        }
+        compare_plain(asked, encoding, &format)?;
     }
     if let Asked::Value(value) = &case.asked {
         judge_value(case, &format, value, asked)?;
@@ -1370,13 +1455,7 @@ fn judge_asking(case: &Case, asked: &mut Vec<String>) -> Result<Asking, String> 
             Said::Refused(refused) => Wanted::Refused(refused.clone()),
             _ => Wanted::Written(given.to_owned()),
         };
-        compare_writes(
-            asked,
-            "write_str",
-            &wanted,
-            &write_str_of(&format, given),
-            true,
-        )?;
+        compare_write_str(asked, &wanted, &format, given)?;
     }
     Ok(asking)
 }
@@ -1495,6 +1574,32 @@ fn no_option_differs(encoding: Encoding, format: &BytesFormat) -> Option<String>
     None
 }
 
+/// Puts the format of a case of no option to the plain ones, and records it.
+fn compare_plain(
+    asked: &mut Vec<String>,
+    encoding: Encoding,
+    format: &BytesFormat,
+) -> Result<(), String> {
+    asked.push("the plain formats".into());
+    no_option_differs(encoding, format).map_or(Ok(()), Err)
+}
+
+/// Puts the write of a text as given to the comparison, its index among it, and records it.
+fn compare_write_str(
+    asked: &mut Vec<String>,
+    wanted: &Wanted,
+    format: &BytesFormat,
+    given: &str,
+) -> Result<(), String> {
+    compare_writes(
+        asked,
+        "write_str",
+        wanted,
+        &write_str_of(format, given),
+        true,
+    )
+}
+
 /// Puts a read's answer to the comparison, and records it.
 fn compare_read(
     asked: &mut Vec<String>,
@@ -1563,10 +1668,7 @@ fn ask<T: AsRef<[u8]> + ?Sized>(format: &BytesFormat, text: &T) -> Vec<(&'static
         "try_read_into",
         into_said(answer.then_some(()).ok_or(None), &octets),
     ));
-    let own = |answered: &str| match core::ptr::eq(answered.as_bytes(), given) {
-        true => Said::Valid,
-        false => Said::Wrong("answered another text than the one given".into()),
-    };
+    let own = |answered: &str| own_text(answered, given);
     said.push((
         "read_str",
         format.read_str(text).map_or_else(|e| said_of(Err(e)), own),
@@ -1580,13 +1682,6 @@ fn ask<T: AsRef<[u8]> + ?Sized>(format: &BytesFormat, text: &T) -> Vec<(&'static
         calls.set(calls.get() + 1);
         octets
     };
-    let called = |said: Said, calls: &Cell<usize>| {
-        let once = usize::from(matches!(said, Said::Accepted(_)));
-        match calls.replace(0) {
-            n if n == once => said,
-            n => Said::Wrong(format!("called its function {n} times")),
-        }
-    };
     let answer = said_of(format.read_value(text, value));
     said.push(("read_value", called(answer, &calls)));
     let answer = format
@@ -1594,6 +1689,24 @@ fn ask<T: AsRef<[u8]> + ?Sized>(format: &BytesFormat, text: &T) -> Vec<(&'static
         .map_or(Said::Invalid, |octets| Said::Accepted(hex(&octets)));
     said.push(("try_read_value", called(answer, &calls)));
     said
+}
+
+/// A text that `read_str` answers is the caller's own, and not another of the same characters.
+fn own_text(answered: &str, given: &[u8]) -> Said {
+    match core::ptr::eq(answered.as_bytes(), given) {
+        true => Said::Valid,
+        false => Said::Wrong("answered another text than the one given".into()),
+    }
+}
+
+/// A read of a value calls its function once for a text read and never for one refused: the
+/// answer, where it did, and the times it did otherwise. The count is set to 0 again.
+fn called(said: Said, calls: &Cell<usize>) -> Said {
+    let once = usize::from(matches!(said, Said::Accepted(_)));
+    match calls.replace(0) {
+        n if n == once => said,
+        n => Said::Wrong(format!("called its function {n} times")),
+    }
 }
 
 /// A read into the caller's octets, which held [`BEFORE`]: what it appended, or its refusal where

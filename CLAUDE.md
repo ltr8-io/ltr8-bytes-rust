@@ -159,11 +159,16 @@ Each is easy to break silently; the test that holds it is named.
   in place of the port's (`each_comparison_of_a_read_fails_a_wrong_answer_in_place_of_the_ports`,
   `each_comparison_of_a_write_fails_a_wrong_answer_in_place_of_the_ports`), no question is left out
   of a kind of case (`each_kind_of_case_asks_every_question`), and a format of no option is the
-  plain one (`a_format_of_no_option_is_held_to_the_plain_ones`). A case of an option that the
-  reader does not know fails (`a_case_of_an_option_not_known_fails`), a wrong answer in a case is
-  found (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of its
-  text is a fault of the suite and not a clamp (`an_index_past_the_end_of_its_text_is_a_fault`),
-  and so is a count or an index out of its place
+  plain one (`a_format_of_no_option_is_held_to_the_plain_ones`). Each of the reader's checks
+  outside the contract's list fails a wrong answer too: a read into the caller's octets that
+  appended where it refused, a text answered that is not the caller's, a value's function called
+  other than once, the text written read back as other octets, the index of the write of a text,
+  a format of no option that is not the plain one, and the bound of a length by the README's rule
+  (`each_check_of_the_reader_fails_a_wrong_answer_in_place_of_the_ports`). A case of an option
+  that the reader does not know fails (`a_case_of_an_option_not_known_fails`), a wrong answer in a
+  case is found (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of
+  its text is a fault of the suite and not a clamp
+  (`an_index_past_the_end_of_its_text_is_a_fault`), and so is a count or an index out of its place
   (`a_count_or_an_index_out_of_its_place_is_a_fault`), a suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
