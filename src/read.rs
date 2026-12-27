@@ -273,7 +273,8 @@ fn unpadded<O: Out>(
     let ends_in_padding = text.last() == Some(&b'=');
     if !ends_in_padding
         && text.len() % 4 == 1
-        // A text of ASCII of this size is refused, and one beyond ASCII may not be; a quiet read
+        // A text of ASCII of this size is refused for its length here, which spares the scan that
+        // would find a fault in its last quantum, and one beyond ASCII may not be; a quiet read
         // has no count, and refuses it here as the scan would.
         && points.get().is_none_or(|n| n % 4 == 1)
     {
