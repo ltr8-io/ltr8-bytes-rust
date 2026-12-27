@@ -58,8 +58,9 @@ Changed:
 - A refusal's message of a length names the bound: "2 octets are fewer than min_length, 4", which
   was "2 octets are fewer than min_length". One octet is in the singular: "1 octet is fewer than
   min_length, 2", which was "1 octets are fewer than min_length".
-- The hub's suite is read at a later commit, which adds the cases of missing padding and of long
-  texts.
+- The hub's suite is read at ltr8-io/ltr8-bytes's `23b552a`, written to version 3 of the case
+  format, which states writes under options and the count of every refusal for a length: 6,766
+  cases in 18 files, of which 6,702 are run. The 64 of a lone surrogate are skipped.
 
 ## 1.0.0 - 2026-12-17
 

@@ -53,14 +53,20 @@ cargo build --locked --target thumbv7m-none-eabi    # a target with no standard 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
 toolchains come from the `rustup` on the runner, and no action but the checkout is used. A
 toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
-tests of `tests/limits.rs` make texts of 128 MiB of octets, which run to 256 MiB, one at a time.
-Their peak memory was 1.1 to 1.4 GB in three runs on macOS.
+tests of `tests/limits.rs` make texts of 128 MiB of octets, which run to 256 MiB, one at a time,
+and ask each of every read and every write. Their peak memory was 2.9 to 3.5 GB, and they took 46
+to 56 s, in three runs on macOS.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
 `LTR8_HUB_BYTES` names another checkout of the hub, so that the port is tested on a change to the
-suite before the pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it, by
-`conformance/tools/ltr8cases.py plant`, and fails unless the reader fails and names each one.
+suite before the pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it
+four times, and fails unless the reader fails and names each one: the hub's own
+(`conformance/tools/ltr8cases.py plant --kind answer`), one wrong answer of each member the reader
+compares, a count, a value written under options and refused, and a row in each of the README's
+tables that this hub leaves empty (`scripts/plant-answers.py`), the hub's faults of version 3's
+parts (`plant --kind write`), and a fault of layout in two files. The reader's own tests are in
+`tests/hub/main.rs`: each comparison it makes fails a wrong answer put in place of the port's.
 
 **Time and memory are measured, and no test holds a clock.** `cargo build --release --example
 measure`, then `measure <encoding> <what> <octets>` under `/usr/bin/time -l` (macOS) or `-v`
@@ -132,16 +138,33 @@ major version is the project's, released in every port together under the hub's
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, which the
-  port declares it lacks: no `&str` of Rust's holds one. The 755 of `octets` run too, since a read
-  takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by
-  family, by format and in all, and so is the README's table of capabilities, so a change of the
-  pin changes them. The 12 cases that state an option below 0 run as refusals of the options, since
-  a `u64` cannot hold one, and their number is asserted (`the_port_answers_every_case`). A case
-  of an option that the reader does not know fails (`a_case_of_an_option_not_known_fails`), a
-  wrong answer in a case is found (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated
-  index past the end of its text is a fault of the suite and not a clamp
-  (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
+- **Every case of the hub's suite, of version 3 of the case format, runs and passes, but the 64 of
+  `lone_surrogates`**, which the port declares it lacks: no `&str` of Rust's holds one. It declares
+  none of `write_options`, `write_reasons` and `count`: a write takes every option, and its refusal
+  carries its constraint and its count. The 859 of `octets` run too, since a read takes bytes that
+  are no UTF-8, and so do the 985 of `allow_missing_padding` (`tests/hub`). The counts are asserted
+  by family, by format and in all, and so is the README's table of capabilities, so a change of the
+  pin changes them; the README's writer's reasons, writer's options and limits are held to be none
+  (`the_readme_is_held_to_the_cases_and_to_what_this_reader_knows`). The 12 cases that state an
+  option below 0 run as refusals of the options, since a `u64` cannot hold one, and the 443 texts
+  refused for a length that are not of the format ask no write, and both numbers are asserted
+  (`the_port_answers_every_case`). Each case is asked of every read of its format, each held to the
+  case, and of every write: a value read or stated is written into a `String` and a `Vec<u8>` and
+  from a range of a larger array, and checked, each writing `written` and reading it back or
+  refusing as the case says, its kind, constraint, count and bound compared, with nothing
+  appended; a text is written as given or refused with the read's refusal, its index among it; and
+  the value of a text refused for a length is read again with no option of length and refused by
+  every write with the case's constraint and count (`judge_asking`, `judge_value`,
+  `value_read_again`, `ask`, `writes_of`, `write_str_of`). Each comparison fails a wrong answer put
+  in place of the port's (`each_comparison_of_a_read_fails_a_wrong_answer_in_place_of_the_ports`,
+  `each_comparison_of_a_write_fails_a_wrong_answer_in_place_of_the_ports`), no question is left out
+  of a kind of case (`each_kind_of_case_asks_every_question`), and a format of no option is the
+  plain one (`a_format_of_no_option_is_held_to_the_plain_ones`). A case of an option that the
+  reader does not know fails (`a_case_of_an_option_not_known_fails`), a wrong answer in a case is
+  found (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated index past the end of its
+  text is a fault of the suite and not a clamp (`an_index_past_the_end_of_its_text_is_a_fault`),
+  and so is a count or an index out of its place
+  (`a_count_or_an_index_out_of_its_place_is_a_fault`), a suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
 - **The options are judged first, from the code points of the text, and no character is judged**
@@ -176,7 +199,8 @@ Each is easy to break silently; the test that holds it is named.
   the same octets, octets its options refuse it refuses to write with the error the read of their
   text gives, and a refused write appends nothing, into a `String` and a `Vec<u8>` alike
   (`what_a_format_writes_it_reads_back_and_what_it_refuses_to_read_it_refuses_to_write`, and the
-  suite, whose every accepted and every `Constraint` case is written by its format).
+  suite, whose every accepted case, every value and every value of a text refused for a length is
+  written by its format).
   `write_str` writes the text that `read_str` reads, as given, and refuses the rest with the same
   error (`every_read_of_a_text_answers_alike_and_write_str_goes_with_read_str`).
 - **`allow_missing_padding` reads as the hub's README, Missing padding, says**, in base64 and
@@ -187,8 +211,14 @@ Each is easy to break silently; the test that holds it is named.
   (`reading_before_counting_gives_the_verdict_of_counting_first`).
 - **A caller binds each type to one read and one write of a format**, its own type through
   `read_value`, and makes its own error with `map_err` (`tests/tie.rs`).
-- **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read at its
-  size and one more, through every read (`tests/limits.rs`, all four tests).
+- **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read and
+  written at its size and one more, and both beside a `length` of 10, through every read and every
+  write, as the hub's `docs/adding-a-port.md` states them
+  (`sixteen_mib_of_octets_are_read_and_written_by_default_and_one_more_is_refused`,
+  `a_max_length_of_128_mib_reads_and_writes_that_many_octets_and_refuses_one_more`,
+  `a_length_of_10_refuses_128_mib_for_length_and_one_more_for_max_length`); and a `length` of 128
+  MiB reads that many and refuses one more
+  (`a_length_of_128_mib_reads_that_many_and_refuses_one_more_for_max_length`).
 - **Options that admit nothing make no format**, with the message that says which, and options that
   admit something do (`options_that_admit_nothing_make_no_format`,
   `options_that_admit_something_make_a_format`).
