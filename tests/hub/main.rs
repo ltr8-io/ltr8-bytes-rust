@@ -905,9 +905,12 @@ fn each_kind_of_case_asks_every_question() {
         ("write_str", 1),
         ("check is_writable_str", 2),
     ];
+    // A case of no option is held to the plain formats, once.
+    let plain = ("the plain formats", 1);
     let mut more: Vec<(&str, usize)> = write_of_value.to_vec();
     more.push(("read again", 1));
     more.extend(write_of_text);
+    more.push(plain);
     assert_eq!(
         asked(text_case(
             "base64",
@@ -915,7 +918,7 @@ fn each_kind_of_case_asks_every_question() {
             accepted("4d616e", "TWFu"),
             json!({})
         )),
-        (Asking::Asked, 72 + 5 + 1 + 5, of_reads(8, &more))
+        (Asking::Asked, 72 + 5 + 1 + 5 + 1, of_reads(8, &more))
     );
     assert_eq!(
         asked(text_case(
@@ -924,7 +927,11 @@ fn each_kind_of_case_asks_every_question() {
             reason("CHARACTER", Some(1)),
             json!({})
         )),
-        (Asking::Asked, 72 + 5, of_reads(8, &write_of_text))
+        (
+            Asking::Asked,
+            72 + 5 + 1,
+            of_reads(8, &[&write_of_text[..], &[plain]].concat())
+        )
     );
     let mut more: Vec<(&str, usize)> = vec![("read again with the options on the text", 1)];
     more.extend(write_of_value.iter().map(|(name, n)| match *name {
@@ -957,6 +964,7 @@ fn each_kind_of_case_asks_every_question() {
     );
     let mut more: Vec<(&str, usize)> = write_of_value.to_vec();
     more.push(("read again", 1));
+    more.push(plain);
     assert_eq!(
         asked(octets_case(
             "base64",
@@ -964,7 +972,7 @@ fn each_kind_of_case_asks_every_question() {
             accepted("4d616e", "TWFu"),
             json!({})
         )),
-        (Asking::Asked, 54 + 5 + 1, of_reads(6, &more))
+        (Asking::Asked, 54 + 5 + 1 + 1, of_reads(6, &more))
     );
     assert_eq!(
         asked(value_case(
@@ -975,7 +983,7 @@ fn each_kind_of_case_asks_every_question() {
         )),
         (
             Asking::Asked,
-            5 + 1,
+            5 + 1 + 1,
             more.iter().map(|(n, c)| ((*n).into(), *c)).collect()
         )
     );
@@ -1268,6 +1276,7 @@ fn judge_asking(case: &Case, asked: &mut Vec<String>) -> Result<Asking, String> 
     };
     // A case of no option is asked of every format of no option, which are one value.
     if case.options.is_empty() {
+        asked.push("the plain formats".into());
         if let Some(difference) = no_option_differs(encoding, &format) {
             return Err(difference);
         }
