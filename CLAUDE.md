@@ -133,11 +133,11 @@ major version is the project's, released in every port together under the hub's
 Each is easy to break silently; the test that holds it is named.
 
 - **Every case of the hub's suite runs and passes, but the 64 of `lone_surrogates`**, which the
-  port declares it lacks: no `&str` of Rust's holds one. The 555 of `octets` run too, since a read
+  port declares it lacks: no `&str` of Rust's holds one. The 755 of `octets` run too, since a read
   takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by
   family, by format and in all, and so is the README's table of capabilities, so a change of the
   pin changes them. The 12 cases that state an option below 0 run as refusals of the options, since
-  a `usize` cannot hold one, and their number is asserted (`the_port_answers_every_case`). A case
+  a `u64` cannot hold one, and their number is asserted (`the_port_answers_every_case`). A case
   of an option that the reader does not know fails (`a_case_of_an_option_not_known_fails`), a
   wrong answer in a case is found (`a_wrong_answer_fails`, `scripts/test-planted.sh`), a stated
   index past the end of its text is a fault of the suite and not a clamp
@@ -157,11 +157,15 @@ Each is easy to break silently; the test that holds it is named.
   `the_size_is_judged_from_the_length_and_the_last_bytes_alone`,
   `more_than_the_last_bytes_are_refused`, unit tests of `src/format.rs`). A text past a limit is
   counted, and its cost, 0.31 ns a byte, is in the README: `examples/measure.rs` with `size-zero`.
-- **An accepted text is not counted in code points**: it is ASCII, so every read scans it first and
-  counts only a refused text, and `is_valid` and the `try_` forms judge the options from the size
-  alone. A counter of the thread under `cfg(test)`, which every count goes through, holds both
-  (`an_accepted_text_is_not_counted_and_a_quiet_read_counts_no_text_for_a_limit`,
-  `reading_before_counting_gives_the_verdict_of_counting_first`, unit tests of `src/format.rs`).
+- **An accepted text is not counted in code points, and a refused one is counted once, by a read
+  that makes an error alone**: a text of the encoding is ASCII, so every read scans it first and
+  counts only a refused text, and `Points` keeps the count for the judging of the refusal. A quiet
+  read, `is_valid`, the `try_` forms and `is_writable_str`, judges the options from the size alone
+  and counts nothing, since every text whose reason the count decides is refused whatever its
+  count. A counter of the thread under `cfg(test)`, which every count goes through, holds all
+  three (`an_accepted_text_is_not_counted_and_a_refused_one_by_a_read_that_makes_an_error_alone`,
+  `reading_before_counting_gives_the_verdict_of_counting_first`, unit tests of `src/format.rs`),
+  and `a_text_is_judged_as_if_its_code_points_were_counted_first` holds the quiet verdict to it.
 - **Every read of a format agrees**: `read`, `try_read`, `read_into`, `try_read_into`, `read_str`,
   `try_read_str`, `read_value`, `try_read_value` and `is_valid` read the same texts and refuse each
   with the same error, a refused `read_into` appends nothing, and `read_str` answers the caller's

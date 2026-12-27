@@ -313,10 +313,10 @@ it, up to two in base64 and base64url, six in base32 and none in base16, that ma
 For any other it decides alone whether the options or the form refuse it. A text of n bytes holds
 n/4 code points at least and n at most, so a text that the options admit at both is judged from its
 length and its last six bytes, and is not read for them. A text that an option refuses, or that
-falls between, is counted once, which reads it, since the refusal states the number. A
-`BytesParserError::Length` names the option broken, the first of `MinLength`, `MaxLength` and
-`Length`, the number counted and the bound. A malformed
-text is a `BytesParserError::Syntax`, and the two are told apart by the variant.
+falls between, is counted once by a read that answers an error, which reads it, since the refusal
+states the number; `is_valid` and the `try_` forms count none. A `BytesParserError::Length` names
+the option broken, the first of `MinLength`, `MaxLength` and `Length`, the number counted and the
+bound. A malformed text is a `BytesParserError::Syntax`, and the two are told apart by the variant.
 
 Options that admit nothing make no format, and `build` says why in a `BuildError`: an option above
 128 MiB, a `min_length` above the `max_length` set or by default, a `length` outside them, and
@@ -353,18 +353,28 @@ over 20 calls on a text of zero bytes with the answer shown after the clock stop
 answer for 1 GiB of them, and a test holds no clock, so the cost is measured and not tested.
 
 A text that is of the encoding is ASCII, so its code points are its bytes and a read does not count
-them: it scans, and only a text that is refused is counted, to tell a refusal for the length from
-one for a fault. A text whose size is no whole number of quanta is counted first, and any other is
-counted after the scan finds a fault in it, so a text with a fault at the first character costs the
-scan to it and then the count, and one at the last character reads the whole text and counts it.
-`is_valid` and the `try_` forms judge the options from the size alone, since a text that they
-accept is ASCII, so they read nothing of a text that an option refuses. A test holds with a counter
-that an accepted text is not counted, by any read, and that `is_valid` and `try_read` count no text
-for a limit. `read` reserves the octets that the size says before it scans, so the `Vec` it answers
-has exactly that capacity, and a refused read frees it. `read_into` grows the caller's `Vec` by as
-much, in its own room where it has enough, and cuts it back to what it held where the text is
-refused. A write spells the text a few hundred characters at a time on the stack, and allocates
-nothing but what the sink grows by.
+them: it scans, and only a text that is refused is counted, once, to tell a refusal for the length
+from one for a fault and to state the number of a limit. A text whose size is no whole number of
+quanta is counted first, and any other is counted after the scan finds a fault in it, so a text
+with a fault at the first character costs the scan to it and then the count, and one at the last
+character reads the whole text and counts it. `is_valid` and the `try_` forms answer no reason and
+state no number, so they count nothing: they judge the options from the size alone, since a text
+that they accept is ASCII, and a text whose reason the count would decide is refused whatever its
+count. A test holds with a counter that an accepted text is not counted by any read, that a refused
+one is counted once by a read that answers an error, and that `is_valid` and the `try_` forms count
+none.
+
+`read`, `try_read`, `read_value` and `try_read_value` reserve the octets that the size says before
+they scan, so the `Vec` that `read` answers has exactly that capacity and the text is read in one
+pass. A text that the options admit and the scan refuses has then made that buffer, which the read
+frees: one allocation, of at most three quarters of the text's bytes in base64 and base64url, five
+eighths in base32 and half in base16. A read that judged the text before it allocated would scan it
+twice, and the scan alone, which is `is_valid`, costs more than half a read (the table above).
+`read_into` and `try_read_into` grow the caller's `Vec` by as much, in its own room where it has
+enough, and cut it back to what it held where the text is refused, keeping the room. `is_valid`,
+`read_str` and `try_read_str` allocate nothing, nor does any read of a text of more octets than
+`max_length`, which is refused from its size. A write spells the text a few hundred characters at
+a time on the stack, and allocates nothing but what the sink grows by.
 
 ## Requirements
 

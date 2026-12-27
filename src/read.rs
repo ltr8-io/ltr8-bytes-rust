@@ -129,8 +129,54 @@ pub(crate) fn code_points(text: &[u8]) -> usize {
     code_point_length(text)
 }
 
+/// The code points of a text, counted once at most, and only by a read that answers a refusal's
+/// reason.
+///
+/// A quiet read answers no reason, and every text whose reason the count decides is refused
+/// whatever it is: one whose size is no whole number of quanta is refused by the scan too, and a
+/// fault the scan finds is a refusal either way. So a quiet read counts nothing.
+#[derive(Debug)]
+pub(crate) struct Points<'t> {
+    text: &'t [u8],
+    /// `None` for a quiet read; else the count, once it is made.
+    counted: Option<Option<usize>>,
+}
+
+impl<'t> Points<'t> {
+    /// For a read that answers a refusal's reason.
+    pub(crate) fn of(text: &'t [u8]) -> Self {
+        Self {
+            text,
+            counted: Some(None),
+        }
+    }
+
+    /// For a read that answers no reason, which counts nothing.
+    pub(crate) fn quiet(text: &'t [u8]) -> Self {
+        Self {
+            text,
+            counted: None,
+        }
+    }
+
+    /// The code points, counted the first time they are asked; `None` for a quiet read.
+    pub(crate) fn get(&mut self) -> Option<usize> {
+        self.counted.is_some().then(|| self.count())
+    }
+
+    /// The code points, counted the first time they are asked, for the judging of a refusal.
+    pub(crate) fn count(&mut self) -> usize {
+        let text = self.text;
+        *self
+            .counted
+            .get_or_insert(None)
+            .get_or_insert_with(|| code_points(text))
+    }
+}
+
 /// Reads `text`, whose size the options have judged, and puts its octets in `out`. `count` is the
-/// number of octets that its size says it holds.
+/// number of octets that its size says it holds, and `points` the text's code points, which only a
+/// refused text needs.
 ///
 /// A text that is of the encoding is ASCII, and its code points are its bytes, so only a refused
 /// text needs them counted. A text whose size is no whole number of quanta is refused if its code
@@ -145,6 +191,7 @@ pub(crate) fn read<O: Out>(
     text: &[u8],
     count: usize,
     missing: bool,
+    points: &mut Points<'_>,
     out: &mut O,
 ) -> Result<(), Fault> {
     let quantum = match encoding {
@@ -160,10 +207,11 @@ pub(crate) fn read<O: Out>(
                 unreachable!("a format of base32 or base16 is not made with missing padding")
             }
         };
-        return unpadded(text, table, count, out);
+        return unpadded(text, table, count, points, out);
     }
     let whole = text.len() % quantum == 0;
-    if !whole && code_points(text) % quantum != 0 {
+    // A quiet read has no count, and refuses the text here as the scan would.
+    if !whole && points.get().is_none_or(|n| n % quantum != 0) {
         return Err((Reason::Length, None));
     }
     let read = match encoding {
@@ -173,7 +221,9 @@ pub(crate) fn read<O: Out>(
         Encoding::Base16 => base16(text, count, out),
     };
     match read {
-        Err(_) if whole && code_points(text) % quantum != 0 => Err((Reason::Length, None)),
+        Err(_) if whole && points.get().is_some_and(|n| n % quantum != 0) => {
+            Err((Reason::Length, None))
+        }
         read => read,
     }
 }
@@ -217,20 +267,20 @@ fn unpadded<O: Out>(
     text: &[u8],
     table: &[u8; 256],
     count: usize,
+    points: &mut Points<'_>,
     out: &mut O,
 ) -> Result<(), Fault> {
     let ends_in_padding = text.last() == Some(&b'=');
-    // Whether the code points are 4n + 1, where they were counted.
-    let mut one_over = None;
-    if !ends_in_padding && text.len() % 4 == 1 {
-        // A text of ASCII of this size is refused, and one beyond ASCII may not be.
-        if code_points(text) % 4 == 1 {
-            return Err((Reason::Length, None));
-        }
-        one_over = Some(false);
+    if !ends_in_padding
+        && text.len() % 4 == 1
+        // A text of ASCII of this size is refused, and one beyond ASCII may not be; a quiet read
+        // has no count, and refuses it here as the scan would.
+        && points.get().is_none_or(|n| n % 4 == 1)
+    {
+        return Err((Reason::Length, None));
     }
     match base64(text, table, count, true, out) {
-        Err(_) if !ends_in_padding && one_over.unwrap_or_else(|| code_points(text) % 4 == 1) => {
+        Err(_) if !ends_in_padding && points.get().is_some_and(|n| n % 4 == 1) => {
             Err((Reason::Length, None))
         }
         read => read,
