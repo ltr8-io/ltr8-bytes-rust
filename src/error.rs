@@ -100,15 +100,24 @@ impl fmt::Display for BytesParserError {
                 constraint,
                 count,
                 bound,
-            } => match constraint {
-                Constraint::MinLength => {
-                    write!(f, "{count} octets are fewer than min_length, {bound}")
+            } => {
+                let (octets, are) = if *count == 1 {
+                    ("octet", "is")
+                } else {
+                    ("octets", "are")
+                };
+                match constraint {
+                    Constraint::MinLength => {
+                        write!(f, "{count} {octets} {are} fewer than min_length, {bound}")
+                    }
+                    Constraint::MaxLength => {
+                        write!(f, "{count} {octets} {are} more than max_length, {bound}")
+                    }
+                    Constraint::Length => {
+                        write!(f, "{count} {octets} {are} not the length, {bound}")
+                    }
                 }
-                Constraint::MaxLength => {
-                    write!(f, "{count} octets are more than max_length, {bound}")
-                }
-                Constraint::Length => write!(f, "{count} octets are not the length, {bound}"),
-            },
+            }
         }
     }
 }

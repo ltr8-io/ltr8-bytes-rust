@@ -101,6 +101,31 @@ fn a_refusal_of_an_option_names_the_option_and_the_number() {
             "2 octets are not the length, 3",
             "Length { constraint: Length, count: 2, bound: 3 }",
         ),
+        // One octet is spoken of in the singular, and none in the plural.
+        (
+            format(Some(2), None, None),
+            "TQ==",
+            "1 octet is fewer than min_length, 2",
+            "Length { constraint: MinLength, count: 1, bound: 2 }",
+        ),
+        (
+            format(None, Some(0), None),
+            "TQ==",
+            "1 octet is more than max_length, 0",
+            "Length { constraint: MaxLength, count: 1, bound: 0 }",
+        ),
+        (
+            format(None, None, Some(2)),
+            "TQ==",
+            "1 octet is not the length, 2",
+            "Length { constraint: Length, count: 1, bound: 2 }",
+        ),
+        (
+            format(Some(1), None, None),
+            "",
+            "0 octets are fewer than min_length, 1",
+            "Length { constraint: MinLength, count: 0, bound: 1 }",
+        ),
     ];
     for (format, text, message, debug) in cases {
         let refusal = format.read(text).expect_err(text);

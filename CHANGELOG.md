@@ -56,7 +56,8 @@ Changed:
   a format given a `length` is equal to one given that and a `max_length` of 128 MiB. Two parsers
   so made were unequal.
 - A refusal's message of a length names the bound: "2 octets are fewer than min_length, 4", which
-  was "2 octets are fewer than min_length".
+  was "2 octets are fewer than min_length". One octet is in the singular: "1 octet is fewer than
+  min_length, 2", which was "1 octets are fewer than min_length".
 - The hub's suite is read at a later commit, which adds the cases of missing padding and of long
   texts.
 
