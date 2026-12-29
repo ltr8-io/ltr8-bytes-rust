@@ -394,12 +394,13 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi
 ./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
-./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 ```
 
 The build for `thumbv7m-none-eabi` needs `rustup target add thumbv7m-none-eabi`. The tests make
 texts of 128 MiB of octets, which run to 256 MiB, one at a time. Their peak memory on macOS was
-2.25 GB. The suite is read from the hub at the commit the script pins.
+1.99 GB. The suite is read from the hub at the commit the script pins, by the reader of case format
+version 3 that every Rust port shares, and the hub's own tool, which the tests run, needs Python
+3.13 or later, as `python3` or where `LTR8_HUB_TOOLS_PYTHON` names it.
 
 ## Issues and contributions
 
