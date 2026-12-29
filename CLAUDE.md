@@ -53,8 +53,9 @@ cargo build --locked --target thumbv7m-none-eabi    # a target with no standard 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. The
 toolchains come from the `rustup` on the runner, and no action but the checkout is used. A
 toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
-tests of `tests/limits.rs` make texts of 128 MiB of octets, which run to 256 MiB, one at a time.
-Their peak memory was 1.1 to 1.4 GB in three runs on macOS.
+tests of `tests/limits.rs` make texts of 128 MiB of octets, which run to 256 MiB, one at a time,
+and compare the octets read in place, with no copy. Their peak memory on macOS was 2.25 GB for the
+file, and 1.61 GB for its largest test alone.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
@@ -116,7 +117,8 @@ major version is the project's, released in every port together under the hub's
 
 - One runtime dependency, ltr8-unicode-units 1.0, and `serde_json` the only dev-dependency, at
   1.0.30, the oldest that is tested (`scripts/test-lowest.sh`). `#![no_std]` with `alloc`, and no
-  unsafe code, which `Cargo.toml` forbids.
+  unsafe code, which `src/lib.rs` forbids. `Cargo.toml` denies it in every target, and
+  `tests/allocations.rs` alone allows it, for the allocator that counts.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
   comment says what.
@@ -187,8 +189,22 @@ Each is easy to break silently; the test that holds it is named.
   (`reading_before_counting_gives_the_verdict_of_counting_first`).
 - **A caller binds each type to one read and one write of a format**, its own type through
   `read_value`, and makes its own error with `map_err` (`tests/tie.rs`).
-- **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read at its
-  size and one more, through every read (`tests/limits.rs`, all four tests).
+- **The default maximum is 16,777,216 octets and the upper bound 134,217,728**, each read and
+  written at its size and refused at one more, and 134,217,728 octets refused for `length` and one
+  more for `max_length` under a `length` of 10, as the hub's `docs/adding-a-port.md` lists them, in
+  each encoding, through every read of a text, of octets and of a range, every write into a
+  `String` and a `Vec<u8>` of octets and of a range, `write_str` and the checks, each refusal held
+  to its constraint, its count and its bound, and a refused write appending nothing
+  (`tests/limits.rs`, all five tests).
+- **What a caller hands a write is written or refused as the hub says**: no octets, every octet
+  value, the format of no option however it is made, a sink that holds text beyond ASCII or bytes
+  that are no UTF-8, and a text that is not of the encoding; a write changes nothing the sink held,
+  and a refused one leaves it as it was given
+  (`what_a_caller_hands_a_write_is_written_or_refused_as_the_hub_says`). A format is made by
+  `build` alone, whose fields are private, which a `compile_fail` doctest on `BytesFormat` holds.
+- **An index and a count are exact past U+FFFF and past octets that are no UTF-8**, through every
+  read, of a range too, and `write_str`
+  (`an_index_and_a_count_are_exact_past_the_bmp_and_past_octets_that_are_no_utf8`).
 - **Options that admit nothing make no format**, with the message that says which, and options that
   admit something do (`options_that_admit_nothing_make_no_format`,
   `options_that_admit_something_make_a_format`).
@@ -198,8 +214,10 @@ Each is easy to break silently; the test that holds it is named.
 - **The length is counted in code points, each maximal subpart of ill-formed UTF-8 one**, whether
   the text is UTF-8 or not (`octets_that_are_no_utf8_are_counted_as_the_contract_says`,
   `the_count_of_code_points_is_table_3_7s`, and the suite's `beyond-ascii` and `no-utf8`).
-- **A refusal holds nothing of the text**: no run of three bytes and no fault is in its message or
-  its `Debug`, and it has no source (`a_refusal_holds_nothing_of_the_text_on_every_path`).
+- **A refusal holds nothing of the text or the octets**: no run of three bytes and no fault is in
+  its message or its `Debug`, and it has no source, of a read of bytes and of a `str`, of
+  `write_str`, and of a write of octets, which holds nothing of them or of their text
+  (`a_refusal_holds_nothing_of_the_text_on_every_path`).
 - **The order of judging is the length, then in base32 the run of `=`, then the characters from the
   left** (the suite's `first-fault` and `padding`, and
   `random_texts_are_read_as_a_second_reading_reads_them`).
@@ -216,8 +234,14 @@ Each is easy to break silently; the test that holds it is named.
   characters and a string of bits, and with a second formula for the size
   (`tests/second_reading.rs`, all four tests).
 - **The octets answered are exactly those read, in a `Vec` of exactly that capacity**
-  (`the_octets_are_exactly_those_read`). That `is_valid` makes no octets is held by its code
-  alone, `read(.., &mut ())`, and by the measurement: its memory is the text's.
+  (`the_octets_are_exactly_those_read`).
+- **A check makes no error and allocates nothing, and answers true exactly where the read or the
+  write succeeds**: `is_valid`, `is_writable`, `is_writable_str`, `read_str` and `try_read_str`
+  allocate nothing; a refused write and a refused `write_str` allocate nothing and leave the sink
+  as it was, its capacity too; a read allocates the octets' one `Vec`, a refused one at most that
+  buffer, and a text past `max_length` nothing; `read_into` into a `Vec` with room allocates
+  nothing. An allocator of the test's own counts each thread's allocations (`tests/allocations.rs`,
+  all three tests).
 - **A refusal says what it says, and holds nothing of the text**: each message and each `Debug` is
   compared whole (`a_refusal_of_the_syntax_says_what_and_where_and_nothing_of_the_text`,
   `a_refusal_of_an_option_names_the_option_and_the_number`,

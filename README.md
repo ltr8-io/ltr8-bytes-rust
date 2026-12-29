@@ -398,8 +398,8 @@ cargo build --locked --target thumbv7m-none-eabi
 ```
 
 The build for `thumbv7m-none-eabi` needs `rustup target add thumbv7m-none-eabi`. The tests make
-texts of 128 MiB of octets, which run to 256 MiB, one at a time. Their peak memory was 1.1 to 1.4 GB
-in three runs on macOS. The suite is read from the hub at the commit the script pins.
+texts of 128 MiB of octets, which run to 256 MiB, one at a time. Their peak memory on macOS was
+2.25 GB. The suite is read from the hub at the commit the script pins.
 
 ## Issues and contributions
 
@@ -418,8 +418,12 @@ policy in full.
 ## Origin
 
 `ltr8-bytes` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose values
-include octets. It knows nothing of TSON and is useful without it. This port was written from the
-hub's documents and its conformance suite, and from RFC 4648.
+include octets. It knows nothing of TSON and is useful without it. This port was written from
+[RFC 4648](https://www.rfc-editor.org/rfc/rfc4648) and from the hub's documents: its
+[conformance suite](https://github.com/ltr8-io/ltr8-bytes/tree/main/conformance/cases) and the
+contract in its README, its
+[`docs/surface.md`](https://github.com/ltr8-io/ltr8-bytes/blob/main/docs/surface.md) and its
+[`docs/differences.md`](https://github.com/ltr8-io/ltr8-bytes/blob/main/docs/differences.md).
 
 ## Licence
 
