@@ -32,10 +32,17 @@ jobs:
           rustup toolchain install ${{ matrix.rust }} --profile minimal
           --component clippy,rustfmt --target thumbv7m-none-eabi
 
-      # tests/hub asks the library every case of the suite but those of a lone surrogate, and fails
-      # where it finds none.
+      # tests/hub asks the library every case of the suite, and fails where it finds none.
       - name: Fetch the hub's conformance suite
         run: ./scripts/fetch-references.sh
+
+      # tests/hub runs the hub's own tool, which needs Python 3.13, to plant wrong answers in a
+      # copy of the suite that the reader must fail.
+      - name: Install Python for the hub's tool
+        id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
 
       - name: Format
         run: cargo fmt --check
@@ -45,6 +52,8 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+        env:
+          LTR8_HUB_TOOLS_PYTHON: ${{ steps.python.outputs.python-path }}
 
       - name: Documentation
         run: cargo doc --locked --no-deps
@@ -56,7 +65,5 @@ jobs:
 
       - name: Test on the oldest dependency
         run: ./scripts/test-lowest.sh
-
-      # A reader that passes a suite with wrong answers in it tests nothing.
-      - name: The reader fails on wrong answers planted in the suite
-        run: ./scripts/test-planted.sh
+        env:
+          LTR8_HUB_TOOLS_PYTHON: ${{ steps.python.outputs.python-path }}

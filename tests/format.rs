@@ -129,6 +129,9 @@ fn every_read_of_a_text_answers_alike_and_write_str_goes_with_read_str() {
             let mut want = b"xy".to_vec();
             want.extend(read.as_deref().unwrap_or_default());
             assert_eq!(into, want);
+            let mut quiet = b"xy".to_vec();
+            assert_eq!(format.try_read_into(&mut quiet, &text), read.is_ok());
+            assert_eq!(quiet, want);
             if let Ok(text) = std::str::from_utf8(&text) {
                 let mut sink = String::from("ab");
                 assert_eq!(format.write_str(&mut sink, text), verdict);

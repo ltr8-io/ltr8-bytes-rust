@@ -3,7 +3,7 @@
 # Fetches the hub's conformance suite into the gitignored .references/ directory: the conformance/
 # directory of ltr8-bytes, the repository the ports of this library share, with the tools that plant
 # a wrong answer in a copy of it, and the differences its docs/differences.md lists. tests/hub asks
-# this library every case but those of a lone surrogate, which it skips.
+# this library every case.
 #
 # It is pinned to a commit by its full SHA, never a branch or a tag: the cases this library is held
 # to change with a deliberate commit here and with nothing else.
@@ -16,7 +16,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REF_DIR="$REPO_ROOT/.references"
 
 HUB_REPO="https://github.com/ltr8-io/ltr8-bytes"
-HUB_PIN="056f2f4bcee0db783b7b624b3d636fd069dbedf8"
+HUB_PIN="7fbb08b269a10f7857ae947cf3e348bba341a493"
 
 if [ "${1:-}" = "--force" ]; then
   echo "==> --force: removing $REF_DIR"
