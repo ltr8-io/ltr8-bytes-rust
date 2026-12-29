@@ -453,3 +453,63 @@ fn violation(format: &BytesFormat, octets: &[u8]) -> Option<Constraint> {
         other => panic!("a write refused for no length: {other:?}"),
     }
 }
+
+/// The cases the hub's suite gained after the commit this branch's reader pins, at the hub's `main`
+/// `7fbb08b`, which that reader cannot read: a text of nine code points that ends in a run of `=`
+/// too long for its encoding, under a bound its count passes and one it breaks, and a
+/// `min_length` alone at 128 MiB and either side, above the default `max_length`.
+#[test]
+fn the_cases_the_suite_gained_after_the_pin_are_answered() {
+    use ltr8_bytes::Reason;
+    // The encoding, its count of "AAA======", and the bound of max_length its reason passes.
+    let counts = [
+        (Encoding::Base64, 5, 5),
+        (Encoding::Base64Url, 5, 5),
+        (Encoding::Base32, 1, 1),
+        (Encoding::Base16, 4, 4),
+    ];
+    for (encoding, count, passed) in counts {
+        let with = |options: fn(BytesFormatBuilder, u64) -> BytesFormatBuilder, n| {
+            options(BytesFormat::builder().encoding(encoding), n)
+                .build()
+                .unwrap()
+                .read("AAA======")
+        };
+        let syntax = with(|b, n| b.max_length(n), passed);
+        assert!(
+            matches!(
+                syntax,
+                Err(BytesParserError::Syntax {
+                    reason: Reason::Length,
+                    ..
+                })
+            ),
+            "{encoding:?} {syntax:?}"
+        );
+        for (options, constraint, bound) in [
+            (
+                (|b, n| b.length(n)) as fn(BytesFormatBuilder, u64) -> BytesFormatBuilder,
+                Constraint::Length,
+                count + 1,
+            ),
+            (|b, n| b.max_length(n), Constraint::MaxLength, count - 1),
+        ] {
+            let refused = with(options, bound);
+            assert!(
+                matches!(
+                    refused,
+                    Err(BytesParserError::Length { constraint: c, count: n, bound: b, .. })
+                        if c == constraint && n == count && b == bound
+                ),
+                "{encoding:?} {refused:?}"
+            );
+        }
+        for min in [128 * MIB - 1, 128 * MIB, 128 * MIB + 1] {
+            let made = BytesFormat::builder()
+                .encoding(encoding)
+                .min_length(min)
+                .build();
+            assert!(made.is_err(), "{encoding:?} {min}");
+        }
+    }
+}

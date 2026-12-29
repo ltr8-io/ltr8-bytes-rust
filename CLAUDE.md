@@ -151,6 +151,10 @@ Each is easy to break silently; the test that holds it is named.
   `a_text_of_any_size_is_refused_for_its_size_alone`, and the suite's `options` and
   `choice-length-limit`). A limit counts code points and not bytes, at the limit and either side,
   for each width and each subpart (`a_limit_counts_code_points_and_not_bytes`).
+- **The 24 cases the hub's suite gained after the pin, at its `main` `7fbb08b`, are answered**,
+  which this reader of version 2 cannot read: a text that ends in a run of `=` too long, under a
+  bound its count passes and one it breaks, and a `min_length` alone at 128 MiB and either side
+  (`the_cases_the_suite_gained_after_the_pin_are_answered`).
 - **A text that the options admit is not read for them**: `octets_of` is given the length and the
   last six bytes and no more, and asserts it, and `judged` reads a text that the options admit at
   the octets its bytes would hold at once, and counts its code points only where it refuses it, or
