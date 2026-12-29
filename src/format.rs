@@ -60,6 +60,19 @@ const UPPER_BOUND: u64 = 128 * 1024 * 1024;
 /// assert!(key.read("AAECAwQFBgcICQoLDA0=").is_err());
 /// # Ok::<(), ltr8_bytes::BuildError>(())
 /// ```
+///
+/// Its fields are private, so that a format is made by `build` alone, which judges its options:
+///
+/// ```compile_fail,E0451
+/// use ltr8_bytes::{BytesFormat, Encoding};
+/// let _ = BytesFormat {
+///     encoding: Encoding::Base64,
+///     length: None,
+///     min_length: 9,
+///     max_length: 1,
+///     allow_missing_padding: false,
+/// };
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BytesFormat {
     encoding: Encoding,

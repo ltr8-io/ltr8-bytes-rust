@@ -217,7 +217,7 @@ fn a_refusal_holds_nothing_of_the_text_on_every_path() {
         b"=",
         b"A=",
     ];
-    let (mut syntax, mut constraint) = (0, 0);
+    let (mut syntax, mut constraint, mut writes) = (0, 0, 0);
     for (encoding, key) in keys {
         let key = key.as_bytes();
         let mut texts: Vec<Vec<u8>> = vec![
@@ -262,6 +262,12 @@ fn a_refusal_holds_nothing_of_the_text_on_every_path() {
                 let Err(refusal) = format.read(text.as_slice()) else {
                     continue;
                 };
+                // The same refusal of the text as a `str`, and of its write as given.
+                if let Ok(text) = std::str::from_utf8(text) {
+                    assert_eq!(format.read(text), Err(refusal));
+                    assert_eq!(format.write_str(&mut String::new(), text), Err(refusal));
+                    writes += 1;
+                }
                 match refusal {
                     BytesParserError::Syntax { .. } => syntax += 1,
                     BytesParserError::Length { .. } => constraint += 1,
@@ -284,5 +290,29 @@ fn a_refusal_holds_nothing_of_the_text_on_every_path() {
             }
         }
     }
-    assert!(syntax > 100 && constraint > 100, "{syntax} {constraint}");
+    assert!(
+        syntax > 100 && constraint > 100 && writes > 100,
+        "{syntax} {constraint} {writes}"
+    );
+    // A refused write of octets holds none of them: the octets of a key, past a bound.
+    let key = b"secretKey123456";
+    for &encoding in Encoding::ALL {
+        let format = BytesFormat::builder()
+            .encoding(encoding)
+            .max_length(4)
+            .build()
+            .unwrap();
+        let mut sink = Vec::new();
+        let refusal = format.write(&mut sink, key).unwrap_err();
+        assert!(sink.is_empty());
+        let mut spelt = String::new();
+        BytesFormat::new(encoding).write(&mut spelt, key).unwrap();
+        assert!(refusal.source().is_none());
+        for shown in [refusal.to_string(), format!("{refusal:?}")] {
+            for run in key.windows(3).chain(spelt.as_bytes().windows(3)) {
+                let held = shown.as_bytes().windows(3).any(|at| at == run);
+                assert!(!held, "{shown:?} holds {run:?}");
+            }
+        }
+    }
 }

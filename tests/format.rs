@@ -287,3 +287,72 @@ fn missing_padding_is_counted_as_the_padded_quantum() {
         })
     ));
 }
+
+/// What a caller hands a write is written as the hub says, or refused, and nothing panics: no
+/// octets, every octet value, the format of no option however it is made, a sink that already
+/// holds text beyond ASCII or bytes that are no UTF-8, and a text to write that is not of the
+/// encoding. A write appends after what the sink holds and changes none of it, and a refused write
+/// leaves the sink as it was given.
+#[test]
+fn what_a_caller_hands_a_write_is_written_or_refused_as_the_hub_says() {
+    // The format of no option is the same, made by any of the four ways.
+    let built = BytesFormat::builder().build().unwrap();
+    assert_eq!(built, BytesFormat::STANDARD);
+    assert_eq!(BytesFormat::default(), BytesFormat::STANDARD);
+    assert_eq!(BytesFormat::new(Encoding::Base64), BytesFormat::STANDARD);
+    let every_value: Vec<u8> = (0..=255).collect();
+    let small = |encoding| {
+        BytesFormat::builder()
+            .encoding(encoding)
+            .max_length(0)
+            .build()
+            .unwrap()
+    };
+    for &encoding in Encoding::ALL {
+        let format = BytesFormat::new(encoding);
+        for octets in [&[][..], &every_value, &[0], &[255; 7]] {
+            // A sink of text beyond ASCII, and one of bytes that are no UTF-8.
+            let mut text = String::from("\u{e9}\u{1F600}");
+            let mut bytes = b"\xFF\xED\xA0\x80".to_vec();
+            format.write(&mut text, octets).unwrap();
+            format.write(&mut bytes, octets).unwrap();
+            let written = text.strip_prefix("\u{e9}\u{1F600}").expect("what it held");
+            assert_eq!(
+                bytes.strip_prefix(b"\xFF\xED\xA0\x80"),
+                Some(written.as_bytes())
+            );
+            assert_eq!(written.is_empty(), octets.is_empty());
+            assert_eq!(format.read(written).as_deref(), Ok(octets), "{encoding:?}");
+            assert!(format.is_writable(octets));
+            // Refused, the sinks are as they were given.
+            let small = small(encoding);
+            let (held_text, held_bytes) = (text.clone(), bytes.clone());
+            let refused = small.write(&mut text, octets);
+            assert_eq!(refused.is_err(), !octets.is_empty());
+            assert_eq!(small.write(&mut bytes, octets), refused);
+            if refused.is_err() {
+                assert_eq!((&text, &bytes), (&held_text, &held_bytes));
+                assert!(!small.is_writable(octets));
+            }
+        }
+        // A text to write that is not of the encoding is refused as its read is, and the sinks
+        // are as they were given; the empty text is written as nothing.
+        for given in ["", "\u{e9}", "\u{1F600}AAA", "TQ", "TWFu\n", "TWFu=", "$$"] {
+            let read = format.read(given).map(|_| ());
+            let mut text = String::from("\u{e9}");
+            let mut bytes = b"\xFF".to_vec();
+            assert_eq!(format.write_str(&mut text, given), read, "{given:?}");
+            assert_eq!(format.write_str(&mut bytes, given), read, "{given:?}");
+            assert_eq!(format.is_writable_str(given), read.is_ok());
+            let (want_text, want_bytes) = if read.is_ok() {
+                (
+                    format!("\u{e9}{given}"),
+                    [b"\xFF", given.as_bytes()].concat(),
+                )
+            } else {
+                ("\u{e9}".into(), b"\xFF".to_vec())
+            };
+            assert_eq!((text, bytes), (want_text, want_bytes), "{given:?}");
+        }
+    }
+}

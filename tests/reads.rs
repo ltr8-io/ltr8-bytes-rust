@@ -1,7 +1,7 @@
 //! What the suite cannot hold: octets that are no UTF-8, a range of a larger text, and the
 //! writer's answer for every length of octets.
 
-use ltr8_bytes::{BytesFormat, BytesParserError, Encoding, Reason};
+use ltr8_bytes::{BytesFormat, BytesParserError, Constraint, Encoding, Reason};
 
 fn refusal(encoding: Encoding, text: &[u8]) -> (Reason, Option<usize>) {
     match BytesFormat::new(encoding).read(text) {
@@ -119,8 +119,9 @@ fn padded(encoding: Encoding, byte: u8) -> Vec<u8> {
     text
 }
 
-/// A text inside a larger one is read from a slice of it, and what stands before and after changes
-/// no answer. An index counts from the start of the slice.
+/// A text inside a larger one is read from a slice of it, and written as given from the same
+/// slice, and what stands before and after changes no answer. An index counts from the start of
+/// the slice.
 #[test]
 fn a_range_of_a_larger_text_is_read_as_if_it_were_alone() {
     for &encoding in Encoding::ALL {
@@ -151,6 +152,20 @@ fn a_range_of_a_larger_text_is_read_as_if_it_were_alone() {
                     "{encoding:?} {before}{text}{after}"
                 );
                 assert_eq!(BytesFormat::new(encoding).is_valid(range), alone.is_ok());
+                // The write of the text as given, of the same range, answers as its read.
+                let range = &larger[before.len()..before.len() + text.len()];
+                let mut sink = String::from("ab");
+                assert_eq!(
+                    BytesFormat::new(encoding).write_str(&mut sink, range),
+                    alone.as_ref().map(|_| ()).map_err(|error| *error),
+                    "{encoding:?} {before}{text}{after}"
+                );
+                let want = if alone.is_ok() {
+                    format!("ab{text}")
+                } else {
+                    "ab".into()
+                };
+                assert_eq!(sink, want);
             }
         }
     }
@@ -330,4 +345,120 @@ fn text(encoding: Encoding, octets: &[u8]) -> String {
         .write(&mut text, octets)
         .expect("octets the format of no option writes");
     text
+}
+
+/// An index counts bytes from the start of the text given, and a count counts the octets that the
+/// text's code points hold, each exactly, where a character past U+FFFF and octets that are no
+/// UTF-8 stand before the fault: through every read, of the text alone and as a range of a larger
+/// one, and through `write_str` where the text is UTF-8.
+#[test]
+fn an_index_and_a_count_are_exact_past_the_bmp_and_past_octets_that_are_no_utf8() {
+    // A refusal, as the test states it: a program cannot make the library's error.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Said {
+        Syntax(Reason, Option<usize>),
+        Length(Constraint, u64, u64),
+    }
+    let said = |answer: Result<(), BytesParserError>| match answer {
+        Err(BytesParserError::Syntax { reason, index, .. }) => Some(Said::Syntax(reason, index)),
+        Err(BytesParserError::Length {
+            constraint,
+            count,
+            bound,
+            ..
+        }) => Some(Said::Length(constraint, count, bound)),
+        _ => None,
+    };
+    let syntax = |reason, index| Said::Syntax(reason, index);
+    let length = |constraint, count, bound| Said::Length(constraint, count, bound);
+    let base32 = BytesFormat::new(Encoding::Base32);
+    let base64 = BytesFormat::new(Encoding::Base64);
+    let base16 = BytesFormat::new(Encoding::Base16);
+    let with = |format: BytesFormat, max: Option<u64>, exact: Option<u64>| {
+        let mut builder = BytesFormat::builder().encoding(format.encoding());
+        if let Some(max) = max {
+            builder = builder.max_length(max);
+        }
+        if let Some(exact) = exact {
+            builder = builder.length(exact);
+        }
+        builder.build().unwrap()
+    };
+    // Eight code points, of 11 bytes: U+1F600 of four and FF of one stand before a run of two `=`,
+    // which base32 judges before the characters, at its byte 9 (code point 6). Its size holds 3
+    // octets by its code points, and 5 by its bytes.
+    let past: &[u8] = b"\xF0\x9F\x98\x80\xFFAAAA==";
+    // Eight code points, of 11 bytes: E2 82 is one subpart, then U+1F600; 4 octets by its code
+    // points, and 6 by its bytes.
+    let cut: &[u8] = b"TW\xE2\x82\xF0\x9F\x98\x80QQ==";
+    let utf8 = "TW\u{1F600}=";
+    let answers: [(BytesFormat, &[u8], Said); 10] = [
+        (base32, past, syntax(Reason::Padding, Some(9))),
+        (
+            with(base32, Some(2), None),
+            past,
+            length(Constraint::MaxLength, 3, 2),
+        ),
+        (
+            with(base32, None, Some(3)),
+            past,
+            syntax(Reason::Padding, Some(9)),
+        ),
+        (
+            with(base64, None, Some(4)),
+            cut,
+            syntax(Reason::Character, Some(2)),
+        ),
+        (
+            with(base64, Some(3), None),
+            cut,
+            length(Constraint::MaxLength, 4, 3),
+        ),
+        (
+            with(base64, None, Some(5)),
+            cut,
+            length(Constraint::Length, 4, 5),
+        ),
+        (
+            with(base64, Some(1), None),
+            utf8.as_bytes(),
+            length(Constraint::MaxLength, 2, 1),
+        ),
+        (
+            with(base64, None, Some(2)),
+            utf8.as_bytes(),
+            syntax(Reason::Character, Some(2)),
+        ),
+        (base16, b"4\xBF", syntax(Reason::Character, Some(1))),
+        (
+            with(base16, Some(0), None),
+            b"4\xE2\x82",
+            length(Constraint::MaxLength, 1, 0),
+        ),
+    ];
+    for (format, text, want) in answers {
+        let mut larger = b"\xFF$\xC3\xA9".to_vec();
+        larger.extend_from_slice(text);
+        larger.extend_from_slice("\u{1F600}=".as_bytes());
+        let range = &larger[4..4 + text.len()];
+        for given in [text, range] {
+            let want = Some(want);
+            assert_eq!(said(format.read(given).map(|_| ())), want, "{text:?}");
+            assert_eq!(said(format.read_str(given).map(|_| ())), want, "{text:?}");
+            assert_eq!(said(format.read_value(given, |_| ())), want, "{text:?}");
+            let mut octets = vec![1];
+            assert_eq!(said(format.read_into(&mut octets, given)), want);
+            assert_eq!(octets, [1]);
+            assert!(!format.is_valid(given));
+        }
+        if let Ok(text) = std::str::from_utf8(text) {
+            let larger = format!("\u{1F600}{text}\u{e9}");
+            for given in [text, &larger[4..4 + text.len()]] {
+                let mut sink = String::from("\u{e9}");
+                let written = format.write_str(&mut sink, given);
+                assert_eq!(said(written), Some(want), "{text:?}");
+                assert_eq!(sink, "\u{e9}");
+            }
+        }
+    }
 }
