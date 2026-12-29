@@ -5,7 +5,7 @@ mod suite;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use ltr8_bytes::{BytesParser, BytesParserError, Constraint, Encoding, Reason};
+use ltr8_bytes::{BytesFormat, BytesParserError, Constraint, Encoding, Reason};
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
 
@@ -19,9 +19,9 @@ enum Said {
 
 /// How a case's options come out.
 enum Made {
-    Parser(BytesParser),
+    Format(BytesFormat),
     Refused,
-    /// An option that a `usize` holds no value for, so that no program can give it.
+    /// An option that a `u64` holds no value for, so that no program can give it.
     Unspeakable,
 }
 
@@ -32,14 +32,17 @@ enum Asking {
 }
 
 /// The families of the suite and the cases of each, as the hub's README states them.
-const FAMILIES: [(&str, usize); 14] = [
+const FAMILIES: [(&str, usize); 17] = [
     ("alphabets", 554),
     ("beyond-ascii", 320),
     ("choice-length-limit", 411),
+    ("choice-missing-padding", 927),
     ("choice-trailing-bits", 62),
     ("first-fault", 35),
     ("host-decoders", 149),
     ("lengths", 70),
+    ("long-texts", 324),
+    ("missing-padding", 896),
     ("module-tables", 48),
     ("no-utf8", 555),
     ("octets", 724),
@@ -51,10 +54,10 @@ const FAMILIES: [(&str, usize); 14] = [
 
 /// The formats and the cases of each.
 const FORMATS: [(&str, usize); 4] = [
-    ("base16", 962),
-    ("base32", 916),
-    ("base64", 1156),
-    ("base64url", 893),
+    ("base16", 967),
+    ("base32", 922),
+    ("base64", 2224),
+    ("base64url", 1961),
 ];
 
 #[test]
@@ -86,7 +89,7 @@ fn the_port_answers_every_case() {
     let ran = suite.cases.len() - skipped;
     println!(
         "{} files, {ran} cases run, {} passed, {skipped} skipped for lone_surrogates, {} faults; \
-         {unspeakable} of those run state an option that a usize cannot hold",
+         {unspeakable} of those run state an option that a u64 cannot hold",
         suite.files,
         ran - failures.len(),
         suite.faults.len()
@@ -102,18 +105,19 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skipped),
-        (14, 3927, 3863, 64)
+        (17, 6074, 6010, 64)
     );
     // The README's table of capabilities is held to the cases that mark each.
     assert_eq!(
         suite.capabilities,
         BTreeMap::from([
+            ("allow_missing_padding".to_owned(), 927),
             ("lone_surrogates".to_owned(), 64),
-            ("octets".to_owned(), 555)
+            ("octets".to_owned(), 755)
         ])
     );
     assert_eq!(
-        octets, 555,
+        octets, 755,
         "the cases of octets are run, and none is skipped"
     );
     assert_eq!(
@@ -271,22 +275,26 @@ fn a_wrong_answer_fails() {
 fn judge(case: &Case) -> Result<Asking, String> {
     let encoding = encoding_named(&case.format)?;
     if let Asked::Value(value) = &case.asked {
-        // A value is octets, written as base16, and the writer writes them.
+        // A value is octets, written as base16, and the format writes them. The suite asks a value
+        // of no option, so it is written by the format of the greatest bound.
         let (Answer::Written(written), Some(octets)) = (&case.answer, value.as_str()) else {
             return Err("is no write that this port has".into());
         };
         let octets = unhex(octets)?;
-        let wrote = encoding.text(&octets);
-        return if wrote == *written {
-            Ok(Asking::Asked)
-        } else {
-            Err(format!("expected {written}, wrote {wrote}"))
-        };
+        let format = greatest(encoding, false);
+        let wrote = wrote(&format, &octets)?;
+        if wrote != *written {
+            return Err(format!("expected {written}, wrote {wrote}"));
+        }
+        if format.read(&wrote).as_deref() != Ok(&octets[..]) {
+            return Err("what is written does not read back to its octets".into());
+        }
+        return Ok(Asking::Asked);
     }
     let made = make(encoding, &case.options)?;
-    let parser = match (made, &case.answer) {
-        (Made::Parser(_), Answer::Options) => return Err("the options are not refused".into()),
-        (Made::Parser(parser), _) => parser,
+    let format = match (made, &case.answer) {
+        (Made::Format(_), Answer::Options) => return Err("the options are not refused".into()),
+        (Made::Format(format), _) => format,
         (Made::Refused, Answer::Options) => return Ok(Asking::Asked),
         (Made::Unspeakable, Answer::Options) => return Ok(Asking::Unspeakable),
         _ => return Err("the options are refused".into()),
@@ -311,7 +319,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
 
     // The same text inside a larger one, read from a slice of it, as if it were all there is.
     // What stands before and after changes no answer, and an index counts from the slice.
-    let mut said = vec![("bytes", ask(&parser, &text))];
+    let mut said = vec![("bytes", ask(&format, &text)?)];
     for (before, after) in [
         ("", ""),
         ("A", "A"),
@@ -323,27 +331,22 @@ fn judge(case: &Case) -> Result<Asking, String> {
         larger.extend(&text);
         larger.extend(after.as_bytes());
         let slice = &larger[before.len()..before.len() + text.len()];
-        said.push(("a slice of bytes", ask(&parser, slice)));
+        said.push(("a slice of bytes", ask(&format, slice)?));
     }
     if let Some(text) = units {
-        said.push(("text", ask(&parser, text)));
-        said.push(("owned text", ask(&parser, &text.to_owned())));
+        said.push(("text", ask(&format, text)?));
+        said.push(("owned text", ask(&format, &text.to_owned())?));
     }
     if case.options.is_empty() {
-        said.push(("encoding.parse", said_of(encoding.parse(&text))));
-        if units.is_some() {
-            let text = String::from_utf8(text.clone()).map_err(|e| e.to_string())?;
-            said.push(("encoding.parse of a str", said_of(encoding.parse(&text))));
-        }
-        let built = BytesParser::builder(encoding)
+        let built = BytesFormat::builder()
+            .encoding(encoding)
             .build()
             .map_err(|e| e.to_string())?;
-        said.push(("a parser built with no option", ask(&built, &text)));
-        if parser != BytesParser::new(encoding) || built != parser {
-            return Err("a parser of no option is not the parser of the encoding".into());
+        if format != BytesFormat::new(encoding) || built != format {
+            return Err("a format of no option is not the format of the encoding".into());
         }
-        if encoding.is_valid(&text) != accepted {
-            return Err(format!("encoding.is_valid answered {}", !accepted));
+        if encoding == Encoding::Base64 && format != BytesFormat::STANDARD {
+            return Err("the format of base64 with no option is not STANDARD".into());
         }
     }
     for (entry, said) in said {
@@ -351,32 +354,92 @@ fn judge(case: &Case) -> Result<Asking, String> {
             return Err(format!("{entry}: expected {expected:?}, answered {said:?}"));
         }
     }
-    if parser.is_valid(&text) != accepted {
-        return Err(format!("is_valid answered {}", !accepted));
-    }
 
-    // The value is judged by the options where a read gives it: the text read with no option.
-    match (&case.answer, encoding.parse(&text)) {
+    // The octets are written where a read gives them: the text read by the format of the
+    // greatest bound, which admits the most octets of any.
+    let wide = greatest(encoding, format.allow_missing_padding());
+    match (&case.answer, wide.read(&text)) {
         (Answer::Accepted(_, written), Ok(octets)) => {
-            if parser.violation(&octets).is_some() {
-                return Err("the options refuse the octets of an accepted text".into());
-            }
             let written = written.as_deref().ok_or("states no written text")?;
-            let wrote = encoding.text(&octets);
+            // What the format reads, it writes, and what it writes reads back to the same octets.
+            let wrote = wrote(&format, &octets)?;
             if wrote != written {
                 return Err(format!("expected the text {written}, wrote {wrote}"));
             }
+            if format.read(&wrote).as_deref() != Ok(&octets[..]) {
+                return Err("what is written does not read back to its octets".into());
+            }
+            if let Some(text) = units {
+                let mut sink = String::from("ab");
+                format
+                    .write_str(&mut sink, text)
+                    .map_err(|e| format!("write_str refused the text: {e}"))?;
+                if sink.strip_prefix("ab") != Some(text) || !format.is_writable_str(text) {
+                    return Err("write_str did not write the text as given".into());
+                }
+            }
         }
         (Answer::Constraint(constraint), Ok(octets)) => {
-            let found = parser.violation(&octets).map(constraint_text);
+            // What the format would refuse to read, it refuses to write, for the same option.
+            let mut sink = String::from("ab");
+            let refused = format.write(&mut sink, &octets);
+            let found = match refused {
+                Err(BytesParserError::Length { constraint, .. }) => {
+                    Some(constraint_text(constraint))
+                }
+                _ => None,
+            };
             if found != Some(constraint_named(constraint)?) {
-                return Err(format!("violation answered {found:?}"));
+                return Err(format!("the write answered {refused:?}"));
+            }
+            if sink != "ab" || format.is_writable(&octets) {
+                return Err("a refused write wrote, or is writable".into());
+            }
+            if refused != format.read(&text).map(|_| ()) {
+                return Err("the write is refused with another error than the read".into());
             }
         }
         (Answer::Accepted(..), Err(_)) => return Err("the read refuses an accepted text".into()),
         _ => {}
     }
+    if let (Some(text), false) = (units, accepted) {
+        let mut sink = String::new();
+        if format.write_str(&mut sink, text) != format.read(text).map(|_| ())
+            || !sink.is_empty()
+            || format.is_writable_str(text)
+        {
+            return Err("write_str of a refused text is not refused as the read is".into());
+        }
+    }
     Ok(Asking::Asked)
+}
+
+/// The format of the encoding that admits the most octets.
+fn greatest(encoding: Encoding, missing: bool) -> BytesFormat {
+    BytesFormat::builder()
+        .encoding(encoding)
+        .max_length(128 << 20)
+        .allow_missing_padding(missing)
+        .build()
+        .expect("the greatest bound makes a format")
+}
+
+/// The text the format writes of the octets, the same into a `String` and into a `Vec<u8>`, each
+/// after what it held.
+fn wrote(format: &BytesFormat, octets: &[u8]) -> Result<String, String> {
+    if !format.is_writable(octets) {
+        return Err("the octets are not writable".into());
+    }
+    let mut text = String::from("ab");
+    let mut bytes = b"ab".to_vec();
+    format.write(&mut text, octets).map_err(|e| e.to_string())?;
+    format
+        .write(&mut bytes, octets)
+        .map_err(|e| e.to_string())?;
+    if text.as_bytes() != bytes {
+        return Err("a String and a Vec<u8> were written differently".into());
+    }
+    Ok(text.split_off(2))
 }
 
 /// The suite counts code points, and the library counts the bytes of a text, which is the same
@@ -399,8 +462,13 @@ fn byte_index(text: Option<&str>, octets: &[u8], index: usize) -> Result<usize, 
 }
 
 fn make(encoding: Encoding, options: &Map<String, Value>) -> Result<Made, String> {
-    let mut builder = BytesParser::builder(encoding);
+    let mut builder = BytesFormat::builder().encoding(encoding);
     for (name, value) in options {
+        if name == "allow_missing_padding" {
+            let allow = value.as_bool().ok_or(format!("{name} is no boolean"))?;
+            builder = builder.allow_missing_padding(allow);
+            continue;
+        }
         if !matches!(name.as_str(), "length" | "min_length" | "max_length") {
             return Err(format!(
                 "has the option {name}, which this reader does not know"
@@ -408,7 +476,7 @@ fn make(encoding: Encoding, options: &Map<String, Value>) -> Result<Made, String
         }
         let number = value.as_i64().ok_or(format!("{name} is no whole number"))?;
         // A number below 0 cannot be given: the port is not asked it, and so refuses it.
-        let Ok(number) = usize::try_from(number) else {
+        let Ok(number) = u64::try_from(number) else {
             return Ok(Made::Unspeakable);
         };
         builder = match name.as_str() {
@@ -417,11 +485,46 @@ fn make(encoding: Encoding, options: &Map<String, Value>) -> Result<Made, String
             _ => builder.max_length(number),
         };
     }
-    Ok(builder.build().map_or(Made::Refused, Made::Parser))
+    Ok(builder.build().map_or(Made::Refused, Made::Format))
 }
 
-fn ask<T: AsRef<[u8]> + ?Sized>(parser: &BytesParser, text: &T) -> Said {
-    said_of(parser.parse(text))
+/// What every read of the format answers of the text, which agree: `read`, `try_read`,
+/// `read_into` and `try_read_into` after octets already held, `read_str`, `try_read_str`,
+/// `read_value`, `try_read_value` and `is_valid`. A disagreement is a fault of its own.
+fn ask<T: AsRef<[u8]> + ?Sized>(format: &BytesFormat, text: &T) -> Result<Said, String> {
+    let read = format.read(text);
+    let verdict = read.as_ref().map(|_| ()).map_err(|e| *e);
+    if format.try_read(text) != read.clone().ok() {
+        return Err("try_read and read disagree".into());
+    }
+    if format.is_valid(text) != read.is_ok() {
+        return Err("is_valid and read disagree".into());
+    }
+    let mut octets = b"ab".to_vec();
+    let into = format.read_into(&mut octets, text);
+    let mut want = b"ab".to_vec();
+    want.extend(read.as_deref().unwrap_or_default());
+    if into != verdict || octets != want {
+        return Err("read_into and read disagree".into());
+    }
+    let mut octets = b"ab".to_vec();
+    if format.try_read_into(&mut octets, text) != read.is_ok() || octets != want {
+        return Err("try_read_into and read disagree".into());
+    }
+    let given = text.as_ref();
+    let borrowed = format.read_str(text);
+    if borrowed.map(|_| ()) != verdict
+        || borrowed.is_ok_and(|str| !core::ptr::eq(str.as_bytes(), given))
+        || format.try_read_str(text) != borrowed.ok()
+    {
+        return Err("read_str and read disagree".into());
+    }
+    if format.read_value(text, |octets| octets) != read
+        || format.try_read_value(text, |octets| octets) != read.clone().ok()
+    {
+        return Err("read_value and read disagree".into());
+    }
+    Ok(said_of(read))
 }
 
 fn said_of(answer: Result<Vec<u8>, BytesParserError>) -> Said {
@@ -437,7 +540,7 @@ fn said_of(answer: Result<Vec<u8>, BytesParserError>) -> Said {
             },
             index,
         ),
-        Err(BytesParserError::Constraint { constraint, .. }) => {
+        Err(BytesParserError::Length { constraint, .. }) => {
             Said::Constraint(constraint_text(constraint))
         }
         Err(other) => panic!("{other:?} is no refusal of the suite"),

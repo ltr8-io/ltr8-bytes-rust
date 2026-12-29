@@ -7,7 +7,7 @@
 
 mod random;
 
-use ltr8_bytes::{BytesParser, BytesParserError, Constraint, Encoding, Reason};
+use ltr8_bytes::{BytesFormat, BytesParserError, Constraint, Encoding, Reason};
 use random::Random;
 
 /// What the second reading says of a text.
@@ -127,24 +127,32 @@ fn second_write(encoding: Encoding, octets: &[u8]) -> String {
 
 /// The library's answer to a text through each read it has, which must all agree.
 fn library(encoding: Encoding, text: &str) -> Expected {
-    let answer = encoding.parse(text);
+    let answer = BytesFormat::new(encoding).read(text);
     let said = |answer: &Result<Vec<u8>, BytesParserError>| match answer {
         Ok(octets) => Expected::Octets(octets.clone()),
         Err(BytesParserError::Syntax { reason, index, .. }) => Expected::Refused(*reason, *index),
         Err(other) => panic!("{other:?} refuses a text with no option"),
     };
     let expected = said(&answer);
-    assert_eq!(said(&encoding.parse(text.as_bytes())), expected, "{text:?}");
-    let parser = BytesParser::new(encoding);
-    assert_eq!(said(&parser.parse(text)), expected, "{text:?}");
-    let larger = format!("A{text}=");
     assert_eq!(
-        said(&parser.parse(&larger.as_bytes()[1..=text.len()])),
+        said(&BytesFormat::new(encoding).read(text.as_bytes())),
         expected,
         "{text:?}"
     );
-    assert_eq!(encoding.is_valid(text), answer.is_ok(), "{text:?}");
-    assert_eq!(parser.is_valid(text), answer.is_ok(), "{text:?}");
+    let format = BytesFormat::new(encoding);
+    assert_eq!(said(&format.read(text)), expected, "{text:?}");
+    let larger = format!("A{text}=");
+    assert_eq!(
+        said(&format.read(&larger.as_bytes()[1..=text.len()])),
+        expected,
+        "{text:?}"
+    );
+    assert_eq!(
+        BytesFormat::new(encoding).is_valid(text),
+        answer.is_ok(),
+        "{text:?}"
+    );
+    assert_eq!(format.is_valid(text), answer.is_ok(), "{text:?}");
     expected
 }
 
@@ -195,13 +203,17 @@ fn random_octets_are_written_as_a_second_writer_writes_them_and_read_back() {
     for &encoding in Encoding::ALL {
         for _ in 0..4000 {
             let octets = random_octets(&mut random);
-            let text = encoding.text(&octets);
+            let text = text(encoding, &octets);
             assert_eq!(
                 text,
                 second_write(encoding, &octets),
                 "{encoding:?} {octets:?}"
             );
-            assert_eq!(encoding.parse(&text).as_deref(), Ok(&octets[..]), "{text}");
+            assert_eq!(
+                BytesFormat::new(encoding).read(&text).as_deref(),
+                Ok(&octets[..]),
+                "{text}"
+            );
             assert_eq!(
                 second_read(encoding, &text),
                 Expected::Octets(octets.clone())
@@ -209,7 +221,7 @@ fn random_octets_are_written_as_a_second_writer_writes_them_and_read_back() {
             if encoding == Encoding::Base16 {
                 let upper = text.to_uppercase();
                 assert_eq!(
-                    encoding.parse(&upper).as_deref(),
+                    BytesFormat::new(encoding).read(&upper).as_deref(),
                     Ok(&octets[..]),
                     "{upper}"
                 );
@@ -248,8 +260,9 @@ fn random_texts_are_read_as_a_second_reading_reads_them() {
                     })
                     .collect()
             } else {
-                let mut chars: Vec<char> =
-                    encoding.text(&random_octets(&mut random)).chars().collect();
+                let mut chars: Vec<char> = text(encoding, &random_octets(&mut random))
+                    .chars()
+                    .collect();
                 for _ in 0..1 + random.below(2) {
                     let place = random.below(chars.len() + 1);
                     match random.below(4) {
@@ -276,7 +289,7 @@ fn the_options_judge_the_size_as_a_second_formula_does() {
         let (bits, _) = shape(encoding);
         for _ in 0..3000 {
             let octets = random_octets(&mut random);
-            let mut text = encoding.text(&octets);
+            let mut text = text(encoding, &octets);
             if random.below(3) == 0 {
                 text.push_str(["$", "é", "=", "=="][random.below(4)]);
             }
@@ -292,13 +305,14 @@ fn the_options_judge_the_size_as_a_second_formula_does() {
                     });
             let count = (text.chars().count() - padding) * bits / 8;
             let [a, b, c] = [0, 1, 2].map(|_| random.below(count + 3));
-            let parser = BytesParser::builder(encoding)
-                .min_length(a.min(b))
-                .max_length(a.max(b))
-                .length(c)
+            let format = BytesFormat::builder()
+                .encoding(encoding)
+                .min_length(a.min(b) as u64)
+                .max_length(a.max(b) as u64)
+                .length(c as u64)
                 .build();
             let (min, max) = (a.min(b), a.max(b));
-            let Ok(parser) = parser else {
+            let Ok(format) = format else {
                 assert!(c < min || c > max, "{min} {max} {c}");
                 continue;
             };
@@ -311,23 +325,43 @@ fn the_options_judge_the_size_as_a_second_formula_does() {
             } else {
                 None
             };
-            match (parser.parse(&text), expected) {
+            match (format.read(&text), expected) {
                 (
-                    Err(BytesParserError::Constraint {
+                    Err(BytesParserError::Length {
                         constraint,
                         count: said,
                         ..
                     }),
                     Some(want),
                 ) => {
-                    assert_eq!((constraint, said), (want, count), "{text:?}");
+                    assert_eq!((constraint, said), (want, count as u64), "{text:?}");
                 }
                 (Err(BytesParserError::Syntax { .. }), None) | (Ok(_), None) => {
-                    assert_eq!(parser.violation(&vec![0; count]), None);
+                    assert_eq!(violation(&format, &vec![0; count]), None);
                 }
                 (other, want) => panic!("{text:?} {min} {max} {c}: {other:?}, wanted {want:?}"),
             }
-            assert_eq!(parser.violation(&vec![0; count]), expected);
+            assert_eq!(violation(&format, &vec![0; count]), expected);
         }
+    }
+}
+
+/// The text of the octets in the encoding, as its format of no option writes it.
+fn text(encoding: Encoding, octets: &[u8]) -> String {
+    let mut text = String::new();
+    BytesFormat::new(encoding)
+        .write(&mut text, octets)
+        .expect("octets the format of no option writes");
+    text
+}
+
+/// The option of length that the octets break, by the format's write.
+fn violation(format: &BytesFormat, octets: &[u8]) -> Option<Constraint> {
+    if format.is_writable(octets) {
+        return None;
+    }
+    match format.write(&mut String::new(), octets) {
+        Err(BytesParserError::Length { constraint, .. }) => Some(constraint),
+        other => panic!("a write refused for no length: {other:?}"),
     }
 }

@@ -27,26 +27,38 @@ pub(crate) trait Out {
     fn put_slice(&mut self, octets: &[u8]);
 }
 
-/// Octets written by index into a buffer of the size that the text's size promises. A read of a
-/// text of the encoding gives no more, since the characters judged are no more than its bytes less
-/// its padding, and an index in place of a push for each group is faster.
-#[derive(Debug, Default)]
-pub(crate) struct Filled {
-    buffer: Vec<u8>,
+/// Octets written by index into a buffer of the size that the text's size promises, after what
+/// the buffer held. A read of a text of the encoding gives no more, since the characters judged are
+/// no more than its bytes less its padding, and an index in place of a push for each group is
+/// faster.
+#[derive(Debug)]
+pub(crate) struct Filled<'b> {
+    buffer: &'b mut Vec<u8>,
     at: usize,
 }
 
-impl Filled {
-    /// The octets written, which are all of the buffer for a text of the encoding.
-    pub(crate) fn finish(mut self) -> Vec<u8> {
+impl<'b> Filled<'b> {
+    /// Octets to be written after what `buffer` holds.
+    pub(crate) fn onto(buffer: &'b mut Vec<u8>) -> Self {
+        let at = buffer.len();
+        Self { buffer, at }
+    }
+
+    /// Cuts the buffer to the octets written, which are all of its room for a text of the
+    /// encoding.
+    pub(crate) fn finish(self) {
         self.buffer.truncate(self.at);
-        self.buffer
     }
 }
 
-impl Out for Filled {
+impl Out for Filled<'_> {
     fn reserve(&mut self, octets: usize) {
-        self.buffer = vec![0; octets];
+        if self.buffer.capacity() == 0 {
+            // A buffer of zeros from the allocator, which is faster than one filled.
+            *self.buffer = vec![0; octets];
+        } else {
+            self.buffer.resize(self.at + octets, 0);
+        }
     }
 
     // Inlined, since the call for each group costs more than the copy: 1.3 ns a byte against 0.8.
@@ -117,18 +129,69 @@ pub(crate) fn code_points(text: &[u8]) -> usize {
     code_point_length(text)
 }
 
+/// The code points of a text, counted once at most, and only by a read that answers a refusal's
+/// reason.
+///
+/// A quiet read answers no reason, and every text whose reason the count decides is refused
+/// whatever it is: one whose size is no whole number of quanta is refused by the scan too, and a
+/// fault the scan finds is a refusal either way. So a quiet read counts nothing.
+#[derive(Debug)]
+pub(crate) struct Points<'t> {
+    text: &'t [u8],
+    /// `None` for a quiet read; else the count, once it is made.
+    counted: Option<Option<usize>>,
+}
+
+impl<'t> Points<'t> {
+    /// For a read that answers a refusal's reason.
+    pub(crate) fn of(text: &'t [u8]) -> Self {
+        Self {
+            text,
+            counted: Some(None),
+        }
+    }
+
+    /// For a read that answers no reason, which counts nothing.
+    pub(crate) fn quiet(text: &'t [u8]) -> Self {
+        Self {
+            text,
+            counted: None,
+        }
+    }
+
+    /// The code points, counted the first time they are asked; `None` for a quiet read.
+    pub(crate) fn get(&mut self) -> Option<usize> {
+        self.counted.is_some().then(|| self.count())
+    }
+
+    /// The code points, counted the first time they are asked, for the judging of a refusal.
+    pub(crate) fn count(&mut self) -> usize {
+        let text = self.text;
+        *self
+            .counted
+            .get_or_insert(None)
+            .get_or_insert_with(|| code_points(text))
+    }
+}
+
 /// Reads `text`, whose size the options have judged, and puts its octets in `out`. `count` is the
-/// number of octets that its size says it holds.
+/// number of octets that its size says it holds, and `points` the text's code points, which only a
+/// refused text needs.
 ///
 /// A text that is of the encoding is ASCII, and its code points are its bytes, so only a refused
 /// text needs them counted. A text whose size is no whole number of quanta is refused if its code
 /// points are no whole number either, and else it holds a byte beyond ASCII, which the scan finds.
 /// Of one whose size is whole, the scan comes first, and a fault it finds is a refusal for the
 /// length where the code points are not whole.
+///
+/// `missing` is the option `allow_missing_padding`, which only base64 and base64url are read with
+/// ([`unpadded`]).
 pub(crate) fn read<O: Out>(
     encoding: Encoding,
     text: &[u8],
     count: usize,
+    missing: bool,
+    points: &mut Points<'_>,
     out: &mut O,
 ) -> Result<(), Fault> {
     let quantum = match encoding {
@@ -136,18 +199,31 @@ pub(crate) fn read<O: Out>(
         Encoding::Base32 => 8,
         Encoding::Base16 => 2,
     };
+    if missing {
+        let table = match encoding {
+            Encoding::Base64 => &BASE64,
+            Encoding::Base64Url => &BASE64URL,
+            Encoding::Base32 | Encoding::Base16 => {
+                unreachable!("a format of base32 or base16 is not made with missing padding")
+            }
+        };
+        return unpadded(text, table, count, points, out);
+    }
     let whole = text.len() % quantum == 0;
-    if !whole && code_points(text) % quantum != 0 {
+    // A quiet read has no count, and refuses the text here as the scan would.
+    if !whole && points.get().is_none_or(|n| n % quantum != 0) {
         return Err((Reason::Length, None));
     }
     let read = match encoding {
-        Encoding::Base64 => base64(text, &BASE64, count, out),
-        Encoding::Base64Url => base64(text, &BASE64URL, count, out),
+        Encoding::Base64 => base64(text, &BASE64, count, false, out),
+        Encoding::Base64Url => base64(text, &BASE64URL, count, false, out),
         Encoding::Base32 => base32(text, count, out),
         Encoding::Base16 => base16(text, count, out),
     };
     match read {
-        Err(_) if whole && code_points(text) % quantum != 0 => Err((Reason::Length, None)),
+        Err(_) if whole && points.get().is_some_and(|n| n % quantum != 0) => {
+            Err((Reason::Length, None))
+        }
         read => read,
     }
 }
@@ -179,15 +255,64 @@ fn quantum64(quantum: &[u8], at: usize, table: &[u8; 256]) -> Result<usize, Faul
     Ok(0)
 }
 
-fn base64<O: Out>(text: &[u8], table: &[u8; 256], count: usize, out: &mut O) -> Result<(), Fault> {
+/// Reads base64 or base64url under `allow_missing_padding`, as the hub's README, Missing padding,
+/// says: as the text that `=` added at its end makes a whole number of quanta.
+///
+/// A text of 4n + 1 code points that does not end in `=` is refused for its length: its last
+/// quantum is one character, which holds no octet. Any other is read from the left with its last
+/// quantum padded, so a fault is at the first character that breaks the rules of a padded text. No
+/// fault is at a `=` added: the one text whose added `=` would be its first fault is all of the
+/// alphabet and of 4n + 1 characters, which is refused for its length first.
+fn unpadded<O: Out>(
+    text: &[u8],
+    table: &[u8; 256],
+    count: usize,
+    points: &mut Points<'_>,
+    out: &mut O,
+) -> Result<(), Fault> {
+    let ends_in_padding = text.last() == Some(&b'=');
+    if !ends_in_padding
+        && text.len() % 4 == 1
+        // A text of ASCII of this size is refused for its length here, which spares the scan that
+        // would find a fault in its last quantum, and one beyond ASCII may not be; a quiet read
+        // has no count, and refuses it here as the scan would.
+        && points.get().is_none_or(|n| n % 4 == 1)
+    {
+        return Err((Reason::Length, None));
+    }
+    match base64(text, table, count, true, out) {
+        Err(_) if !ends_in_padding && points.get().is_some_and(|n| n % 4 == 1) => {
+            Err((Reason::Length, None))
+        }
+        read => read,
+    }
+}
+
+/// Reads base64 or base64url. Where `pad` is set, a last quantum cut short is read as if `=`
+/// completed it.
+fn base64<O: Out>(
+    text: &[u8],
+    table: &[u8; 256],
+    count: usize,
+    pad: bool,
+    out: &mut O,
+) -> Result<(), Fault> {
     out.reserve(count);
+    let short = text.len() % 4;
     // The last quantum may end in padding, and any other may not, so it is kept for the end.
-    let split = if text.len() % 4 == 0 && !text.is_empty() {
+    let split = if short == 0 && !text.is_empty() {
         text.len() - 4
     } else {
         text.len() / 4 * 4
     };
     let (body, last) = text.split_at(split);
+    let mut padded = [b'='; 4];
+    let last = if pad && short != 0 {
+        padded[..short].copy_from_slice(last);
+        &padded[..]
+    } else {
+        last
+    };
     for (number, quantum) in body.chunks_exact(4).enumerate() {
         let [a, b, c, d] = [0, 1, 2, 3].map(|at| table[quantum[at] as usize]);
         if (a | b | c | d) < 64 {

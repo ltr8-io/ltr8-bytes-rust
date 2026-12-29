@@ -22,7 +22,7 @@ pub enum Reason {
     Trailing,
 }
 
-/// The option that a number of octets breaks.
+/// The option of length that a number of octets breaks.
 ///
 /// A minor version may add a constraint; a caller that matches every one keeps a default arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,15 +30,17 @@ pub enum Reason {
 pub enum Constraint {
     /// Fewer octets than `min_length`.
     MinLength,
-    /// More octets than `max_length`, which is 16 MiB where it is not set.
+    /// More octets than `max_length`, which is 16 MiB where neither it nor `length` is set, and
+    /// 128 MiB where `length` alone is.
     MaxLength,
     /// Not the `length`.
     Length,
 }
 
-/// A text refused, or a number of octets that a parser's options refuse.
+/// A text refused, or a number of octets that a format's options refuse, by a read or a write.
 ///
-/// A refusal holds nothing of the text, so it is safe to log.
+/// A refusal holds nothing of the text or the octets, so it is safe to log. A caller that wants an
+/// error of its own makes it from this one, with `map_err` at the call, where it holds the text.
 ///
 /// Both variants are `#[non_exhaustive]`, so that a member can be added to either, and a program
 /// cannot make one:
@@ -50,7 +52,7 @@ pub enum Constraint {
 ///
 /// ```compile_fail,E0639
 /// use ltr8_bytes::{BytesParserError, Constraint};
-/// let _ = BytesParserError::Constraint { constraint: Constraint::Length, count: 0, bound: None };
+/// let _ = BytesParserError::Length { constraint: Constraint::Length, count: 0, bound: 0 };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -64,18 +66,19 @@ pub enum BytesParserError {
         /// is `None` for a refusal of length.
         index: Option<usize>,
     },
-    /// The text holds a number of octets that the parser's options refuse.
+    /// The text holds a number of octets that the format's options refuse, or the octets to
+    /// write are such a number.
     #[non_exhaustive]
-    Constraint {
+    Length {
         /// The option that is broken: the first of `MinLength`, `MaxLength` and `Length` that is.
         constraint: Constraint,
-        /// The number of octets, counted from the size of the text and, where the size does not
-        /// settle the options, its code points: what the options judge before any character is
-        /// read.
-        count: usize,
-        /// The figure the number of octets was held to: `min_length`, `max_length` or `length`.
-        /// It is the option's figure, and nothing of the text.
-        bound: Option<usize>,
+        /// The number of octets. Of a read, it is counted from the size of the text and, where the
+        /// size does not settle the options, its code points: what the options judge before any
+        /// character is read. Of a write of octets, it is their number.
+        count: u64,
+        /// The figure the number of octets was held to: `min_length`, `max_length` or `length`,
+        /// as the format holds it. It is the option's figure, and nothing of the text.
+        bound: u64,
     },
 }
 
@@ -93,20 +96,35 @@ impl fmt::Display for BytesParserError {
                 }
                 (_, None) => f.write_str("the text is not of the encoding"),
             },
-            Self::Constraint {
-                constraint, count, ..
-            } => match constraint {
-                Constraint::MinLength => write!(f, "{count} octets are fewer than min_length"),
-                Constraint::MaxLength => write!(f, "{count} octets are more than max_length"),
-                Constraint::Length => write!(f, "{count} octets are not the length"),
-            },
+            Self::Length {
+                constraint,
+                count,
+                bound,
+            } => {
+                let (octets, are) = if *count == 1 {
+                    ("octet", "is")
+                } else {
+                    ("octets", "are")
+                };
+                match constraint {
+                    Constraint::MinLength => {
+                        write!(f, "{count} {octets} {are} fewer than min_length, {bound}")
+                    }
+                    Constraint::MaxLength => {
+                        write!(f, "{count} {octets} {are} more than max_length, {bound}")
+                    }
+                    Constraint::Length => {
+                        write!(f, "{count} {octets} {are} not the length, {bound}")
+                    }
+                }
+            }
         }
     }
 }
 
 impl Error for BytesParserError {}
 
-/// Options that make no parser. Its message says why.
+/// Options that make no format. Its message says why.
 ///
 /// Its field is private, so that a program cannot make one, and a reason can be added:
 ///

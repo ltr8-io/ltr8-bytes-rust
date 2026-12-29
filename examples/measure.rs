@@ -1,9 +1,9 @@
 //! Measures a read and a write at a size: `measure <encoding> <what> <octets>`, where `what` is
-//! one of `parse`, `is_valid`, `text`, `fault`, `fault-last`, `size` and `size-zero`. Run it in
+//! one of `read`, `is_valid`, `write`, `fault`, `fault-last`, `size` and `size-zero`. Run it in
 //! release mode, under `/usr/bin/time -l` on macOS or `-v` on Linux for the peak memory.
 //!
-//! - `parse`, `is_valid`: a text of that many octets, read.
-//! - `text`: that many octets, written.
+//! - `read`, `is_valid`: a text of that many octets, read.
+//! - `write`: that many octets, written into a `String`.
 //! - `fault`, `fault-last`: the same text with a byte out of the alphabet at its start, or at its
 //!   end, refused. A last byte that replaces padding adds an octet to the count, so the text of
 //!   a padded encoding can be refused for its size and not read.
@@ -15,7 +15,7 @@ use std::env;
 use std::hint::black_box;
 use std::time::Instant;
 
-use ltr8_bytes::{BytesParser, Encoding};
+use ltr8_bytes::{BytesFormat, Encoding};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -30,29 +30,34 @@ fn main() {
         other => panic!("{other} is no encoding"),
     };
     let octets: usize = octets.parse().expect("a number");
-    let parser = BytesParser::builder(encoding)
-        .max_length(octets)
+    let format = BytesFormat::builder()
+        .encoding(encoding)
+        .max_length(octets as u64)
         .build()
-        .expect("a parser");
+        .expect("a format");
     let data: Vec<u8> = (0..octets).map(|n| (n * 7 + n / 251) as u8).collect();
-    let mut text = encoding.text(&data).into_bytes();
+    let mut text = spelt(encoding, &data).into_bytes();
     let (answer, nanos, size) = match what.as_str() {
-        "parse" => run(
+        "read" => run(
             text.len(),
             5,
-            || parser.parse(&text),
+            || format.read(&text),
             |read| format!("{} octets", read.as_ref().expect("read").len()),
         ),
         "is_valid" => run(
             text.len(),
             5,
-            || parser.is_valid(&text),
+            || format.is_valid(&text),
             |read| format!("{read}"),
         ),
-        "text" => run(
+        "write" => run(
             text.len(),
             5,
-            || encoding.text(&data),
+            || {
+                let mut text = String::new();
+                format.write(&mut text, &data).expect("written");
+                text
+            },
             |text| format!("{} characters", text.len()),
         ),
         "fault" | "fault-last" => {
@@ -61,13 +66,13 @@ fn main() {
             run(
                 text.len(),
                 5,
-                || parser.parse(&text),
+                || format.read(&text),
                 |read| format!("{:?}", read.as_ref().expect_err("refused")),
             )
         }
         "size" | "size-zero" => {
             let more = if what == "size" {
-                encoding.text(&octets_plus(&data)).into_bytes()
+                spelt(encoding, &octets_plus(&data)).into_bytes()
             } else {
                 vec![0; text.len() + 8]
             };
@@ -75,7 +80,7 @@ fn main() {
             run(
                 more.len(),
                 20,
-                || parser.parse(&more),
+                || format.read(&more),
                 |read| format!("{:?}", read.as_ref().expect_err("refused")),
             )
         }
@@ -117,4 +122,16 @@ fn run<T>(
         best = best.min(start.elapsed().as_nanos() as f64 / f64::from(turns));
     }
     (show(&last.expect("a call")), best, size)
+}
+
+/// The text of any number of octets: written by the format of no option in pieces of 15 MiB,
+/// which it admits, and whose texts are whole quanta of every encoding.
+fn spelt(encoding: Encoding, octets: &[u8]) -> String {
+    let mut text = String::new();
+    for piece in octets.chunks(15 << 20) {
+        BytesFormat::new(encoding)
+            .write(&mut text, piece)
+            .expect("octets the format of no option writes");
+    }
+    text
 }

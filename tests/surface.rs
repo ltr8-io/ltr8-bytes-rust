@@ -7,7 +7,7 @@ use std::error::Error;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use ltr8_bytes::{
-    BuildError, BytesParser, BytesParserBuilder, BytesParserError, Constraint, Encoding, Reason,
+    BuildError, BytesFormat, BytesFormatBuilder, BytesParserError, Constraint, Encoding, Reason,
 };
 
 fn send_sync_unwind_safe<T: Send + Sync + UnwindSafe + RefUnwindSafe + std::fmt::Debug>() {}
@@ -15,8 +15,8 @@ fn send_sync_unwind_safe<T: Send + Sync + UnwindSafe + RefUnwindSafe + std::fmt:
 #[test]
 fn the_types_are_send_sync_unwind_safe_and_debug() {
     send_sync_unwind_safe::<Encoding>();
-    send_sync_unwind_safe::<BytesParser>();
-    send_sync_unwind_safe::<BytesParserBuilder>();
+    send_sync_unwind_safe::<BytesFormat>();
+    send_sync_unwind_safe::<BytesFormatBuilder>();
     send_sync_unwind_safe::<BytesParserError>();
     send_sync_unwind_safe::<BuildError>();
     send_sync_unwind_safe::<Reason>();
@@ -29,8 +29,8 @@ fn copy_eq_hash<T: Copy + Eq + std::hash::Hash>() {}
 #[test]
 fn every_public_type_is_copy_eq_and_hash() {
     copy_eq_hash::<Encoding>();
-    copy_eq_hash::<BytesParser>();
-    copy_eq_hash::<BytesParserBuilder>();
+    copy_eq_hash::<BytesFormat>();
+    copy_eq_hash::<BytesFormatBuilder>();
     copy_eq_hash::<BytesParserError>();
     copy_eq_hash::<BuildError>();
     copy_eq_hash::<Reason>();
@@ -39,14 +39,16 @@ fn every_public_type_is_copy_eq_and_hash() {
 
 #[test]
 fn a_refusal_is_one_error_with_no_source() {
-    let syntax = Encoding::Base64.parse("TWE").unwrap_err();
-    let option = BytesParser::builder(Encoding::Base64)
+    let syntax = BytesFormat::new(Encoding::Base64).read("TWE").unwrap_err();
+    let option = BytesFormat::builder()
+        .encoding(Encoding::Base64)
         .length(1)
         .build()
         .unwrap()
-        .parse("TWE=")
+        .read("TWE=")
         .unwrap_err();
-    let build = BytesParser::builder(Encoding::Base64)
+    let build = BytesFormat::builder()
+        .encoding(Encoding::Base64)
         .min_length(1)
         .max_length(0)
         .build()
@@ -56,7 +58,7 @@ fn a_refusal_is_one_error_with_no_source() {
     }
     // It is an error that a `?` boxes.
     fn read() -> Result<Vec<u8>, Box<dyn Error>> {
-        Ok(Encoding::Base16.parse("zz")?)
+        Ok(BytesFormat::new(Encoding::Base16).read("zz")?)
     }
     assert!(read().is_err());
 }
