@@ -407,7 +407,6 @@ fn format(name: &'static str, encoding: Encoding) -> Box<dyn Asks> {
     f.unasked = [
         "builder",
         "new",
-        "STANDARD",
         "encoding",
         "length",
         "min_length",
