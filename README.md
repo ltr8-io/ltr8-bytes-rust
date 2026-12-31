@@ -21,7 +21,7 @@ Or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-ltr8-bytes = "1.0"
+ltr8-bytes = "1.1"
 ```
 
 ## Use
