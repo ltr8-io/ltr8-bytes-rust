@@ -3,7 +3,7 @@
 What each version of `ltr8-bytes` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
-## Unreleased
+## 1.1.0 - YYYY-MM-DD
 
 What a caller of 1.0.0 gains, loses and must change. The README's "From 1.0" gives the call on a
 format for each removed name.
@@ -58,9 +58,6 @@ Changed:
 - A refusal's message of a length names the bound: "2 octets are fewer than min_length, 4", which
   was "2 octets are fewer than min_length". One octet is in the singular: "1 octet is fewer than
   min_length, 2", which was "1 octets are fewer than min_length".
-- The hub's suite is read at a later commit, which adds the cases of missing padding and of long
-  texts.
-- The hub's suite is read at its version 3 of the case format, by the reader every Rust port shares.
 
 ## 1.0.0 - 2026-12-17
 
